@@ -57,7 +57,7 @@ textarea{min-height:75px}
 </head>
 <body>
 <div id="app"><div class="loading">Loading CBT HUB…</div></div>
-
+<script src="/question-generator.js"></script>
 <script>
 const app=document.getElementById("app");
 let me=null,tab="overview",exam=null,answers={},timerId=null,saveId=null;
@@ -751,7 +751,6 @@ async function submitExam(auto=false){
 }
 
 init();
-<script src="/question-generator.js"></script>
-<script>
+</script>
 </body>
 </html>
