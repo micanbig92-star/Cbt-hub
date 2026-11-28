@@ -410,7 +410,8 @@ function clearDrawing(){
 async function questions(el){
  const list=await api("/api/questions");
 
- el.innerHTML=`<section class="panel">
+ el.innerHTML=`${window.renderOfflineQuestionGenerator()}
+<section class="panel">
  <h2>Add a question</h2>
  <form id="questionForm" onsubmit="addQuestion(event)">
   <label>Question</label>
