@@ -681,7 +681,7 @@ function clearDrawing(){
 
 el.innerHTML=`${typeof window.renderOfflineQuestionGenerator === "function"
  ? window.renderOfflineQuestionGenerator()
- : '<div class="panel error">Question generator could not load. Please refresh.</div>'}
+ : '<p class="muted">Question generator is loading...</p>'}
 <details class="panel" open>
  <summary><b>Add a question</b></summary>
 
