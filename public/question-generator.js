@@ -516,5 +516,18 @@
       `${saved} of ${generatedQuestions.length} questions saved to the question bank.`
     );
   };
+window.micanClearGeneratedQuestions = function () {
+  generatedQuestions = [];
+  const preview = document.getElementById("micanGeneratorPreview");
+  if (preview) preview.innerHTML = "";
+};
 
+window.micanRefreshGenerator = function () {
+  if (typeof window.renderOfflineQuestionGenerator === "function") {
+    const slot = document.getElementById("offlineQuestionGenerator");
+    if (slot) {
+      slot.innerHTML = window.renderOfflineQuestionGenerator();
+    }
+  }
+};
 })();
