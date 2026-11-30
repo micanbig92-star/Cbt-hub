@@ -679,7 +679,10 @@ function clearDrawing(){
  async function questions(el){
  const list=await api("/api/questions");
 
-el.innerHTML=`<details class="panel" open>
+el.innerHTML=`${typeof window.renderOfflineQuestionGenerator === "function"
+ ? window.renderOfflineQuestionGenerator()
+ : '<div class="panel error">Question generator could not load. Please refresh.</div>'}
+<details class="panel" open>
  <summary><b>Add a question</b></summary>
 
 
