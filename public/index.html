@@ -710,7 +710,9 @@ el.innerHTML=`<details class="panel" open>
  </form>
 
  </details>
-
+${typeof window.renderOfflineQuestionGenerator === "function"
+  ? window.renderOfflineQuestionGenerator()
+  : '<div class="panel error">Question generator failed to load. Refresh the page and try again.</div>'}
  <details class="panel">
  <summary><b>Question bank (${list.length})</b></summary>
  <label>Search questions</label>
@@ -1622,5 +1624,8 @@ ${result.subjectScores
 
 init();
 </script>
+
+<script src="/question-generator.js"></script>
+
 </body>
 </html>
