@@ -4,6 +4,7 @@ const bcrypt = require("bcryptjs");
 const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
+const os = require("os");
 const app = express();
 app.set("trust proxy", 1);
 
@@ -17,7 +18,24 @@ const blankDB = () => ({
   users: [],
   questions: [],
   exams: [],
-  attempts: []
+  certificates: [],
+  timetable: [],
+  attempts: [],
+  settings: {
+    schoolName: "MICAN CBT HUB",
+    schoolLogo: "",
+    primaryColor: "#2563eb",
+    academicSession: "",
+    term: "",
+    gradingScale: [
+      { grade: "A", min: 70, max: 100 },
+      { grade: "B", min: 60, max: 69 },
+      { grade: "C", min: 50, max: 59 },
+      { grade: "D", min: 45, max: 49 },
+      { grade: "E", min: 40, max: 44 },
+      { grade: "F", min: 0, max: 39 }
+    ]
+  }
 });
 
 let db;
@@ -27,6 +45,12 @@ try {
 } catch {
   db = blankDB();
 }
+
+// Add missing school settings without replacing saved records.
+db.settings = {
+  ...blankDB().settings,
+  ...(db.settings || {})
+};
 
 function save() {
   const temp = DB_FILE + ".tmp";
@@ -38,7 +62,17 @@ function makeId(prefix) {
   return prefix + "_" + Date.now().toString(36) +
     Math.random().toString(36).slice(2, 8);
 }
+// Shuffle questions randomly using Fisher-Yates.
+function shuffleArray(items) {
+  const shuffled = [...items];
 
+  for (let i = shuffled.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+  }
+
+  return shuffled;
+}
 function currentUser(req) {
   return db.users.find(user => user.id === req.session.uid);
 }
@@ -121,6 +155,17 @@ app.get("/api/status", (req, res) => {
   res.json({
     setup: !db.users.some(u => u.role === "admin"),
     user: user ? safeUser(user) : null
+  });
+});
+
+// PUBLIC SCHOOL BRANDING - display information only
+app.get("/api/school-branding", (req, res) => {
+  res.json({
+    schoolName: db.settings.schoolName,
+    primaryColor: db.settings.primaryColor,
+    academicSession: db.settings.academicSession,
+    term: db.settings.term,
+    schoolLogo: db.settings.schoolLogo || ""
   });
 });
 
@@ -230,6 +275,61 @@ app.post("/api/logout", (req, res) => {
 });
 
 // Admin account management
+
+// SCHOOL CUSTOMIZATION - ADMIN ONLY
+app.get("/api/school-settings", requireAdmin, (req, res) => {
+  res.json(db.settings);
+});
+
+app.put("/api/school-settings", requireAdmin, (req, res) => {
+  const body = req.body || {};
+
+  const schoolName = String(body.schoolName || "").trim();
+  const primaryColor = String(body.primaryColor || "").trim();
+  const academicSession = String(body.academicSession || "").trim();
+  const term = String(body.term || "").trim();
+  const schoolLogo = String(body.schoolLogo || "");
+
+  if (!schoolName || schoolName.length > 100) {
+    return res.status(400).json({
+      error: "School name is required and must not exceed 100 characters."
+    });
+  }
+
+  if (!/^#[0-9a-fA-F]{6}$/.test(primaryColor)) {
+    return res.status(400).json({ error: "Invalid school colour." });
+  }
+
+  if (academicSession.length > 30 || term.length > 30) {
+    return res.status(400).json({ error: "Session or term is too long." });
+  }
+
+  if (schoolLogo.length > 2 * 1024 * 1024) {
+    return res.status(400).json({ error: "Logo data is too large." });
+  }
+
+  if (schoolLogo && !/^data:image\/(png|jpeg|webp);base64,/i.test(schoolLogo)) {
+    return res.status(400).json({ error: "Upload a PNG, JPG or WebP image." });
+  }
+
+  db.settings = {
+    ...db.settings,
+    schoolName,
+    schoolLogo,
+    primaryColor,
+    academicSession,
+    term
+  };
+
+  try {
+    save();
+    res.json({ ok: true, settings: db.settings });
+  } catch (error) {
+    console.error("School settings save failed:", error);
+    res.status(500).json({ error: "Could not save school settings." });
+  }
+});
+
 app.get("/api/users", requireAdmin, (req, res) => {
   res.json(db.users.map(safeUser));
 });
@@ -283,6 +383,97 @@ app.patch("/api/users/:id", requireAdmin, (req, res) => {
 
   save();
   res.json({ user: safeUser(user) });
+});
+// Delete a non-administrator account while keeping exam results.
+app.delete("/api/users/:id", requireAdmin, (req, res) => {
+  const user = db.users.find(u => u.id === req.params.id);
+
+  if (!user || user.role === "admin") {
+    return res.status(404).json({ error: "Account not found." });
+  }
+
+  db.users = db.users.filter(u => u.id !== user.id);
+  save();
+  res.json({ ok: true });
+});
+
+// EXAMINATION CERTIFICATES
+app.get("/api/certificates", requireAdmin, (req, res) => {
+  res.json(db.certificates || []);
+});
+
+app.post("/api/certificates", requireAdmin, (req, res) => {
+  const body = req.body || {};
+  const student = db.users.find(u =>
+    u.id === String(body.studentId || "") && u.role === "student"
+  );
+
+  const examination = String(body.examination || "").trim();
+  const details = String(body.details || "").trim();
+  const signatory = String(body.signatory || "").trim();
+  const designation = String(body.designation || "").trim();
+  const signatureImage = String(body.signatureImage || "");
+
+  if (!student || !examination || !signatory || !designation) {
+    return res.status(400).json({
+      error: "Select a student and complete the examination and signatory details."
+    });
+  }
+
+  if ([examination, details, signatory, designation].some(v => v.length > 200)) {
+    return res.status(400).json({ error: "Certificate information is too long." });
+  }
+
+  if (signatureImage.length > 2 * 1024 * 1024) {
+    return res.status(400).json({ error: "Signature image is too large." });
+  }
+  if (signatureImage && !/^data:image\/(png|jpeg|webp);base64,/i.test(signatureImage)) {
+    return res.status(400).json({ error: "Signature must be a PNG, JPG or WebP image." });
+  }
+
+  const certificate = {
+    id: makeId("cert"),
+    studentId: student.id,
+    studentName: student.username,
+    className: student.className || "",
+    schoolName: db.settings.schoolName || "MICAN CBT HUB",
+    schoolLogo: db.settings.schoolLogo || "",
+    academicSession: db.settings.academicSession || "",
+    examination,
+    details,
+    signatory,
+    designation,
+    signatureImage,
+    issuedAt: new Date().toISOString()
+  };
+
+  db.certificates = db.certificates || [];
+  db.certificates.push(certificate);
+  save();
+  res.status(201).json(certificate);
+});
+
+app.delete("/api/certificates/:id", requireAdmin, (req, res) => {
+  db.certificates = db.certificates || [];
+  const before = db.certificates.length;
+  db.certificates = db.certificates.filter(c => c.id !== req.params.id);
+
+  if (before === db.certificates.length) {
+    return res.status(404).json({ error: "Certificate not found." });
+  }
+
+  save();
+  res.json({ ok: true });
+});
+
+app.get("/api/student/certificates", requireLogin, (req, res) => {
+  const user = currentUser(req);
+
+  if (!user || user.role !== "student") {
+    return res.status(403).json({ error: "Student account required." });
+  }
+
+  res.json((db.certificates || []).filter(c => c.studentId === user.id));
 });
 
 // Questions
@@ -344,7 +535,60 @@ app.post("/api/questions", requireQuestionPermission, (req, res) => {
     question: { ...question, answer: undefined }
   });
 });
+// Edit an existing question
+app.patch("/api/questions/:id", requireQuestionPermission, (req, res) => {
+  const question = db.questions.find(q => q.id === req.params.id);
 
+  if (!question) {
+    return res.status(404).json({ error: "Question not found." });
+  }
+
+  const user = currentUser(req);
+
+  if (user.role !== "admin" && question.owner !== user.id) {
+    return res.status(403).json({
+      error: "You can only edit your own questions."
+    });
+  }
+
+  const text = String(req.body.text || "").trim();
+  const options = req.body.options;
+  const answer = Number(req.body.answer);
+  const image = String(req.body.image || "");
+
+  if (
+    !text ||
+    !Array.isArray(options) ||
+    options.length !== 4 ||
+    options.some(option => !String(option).trim()) ||
+    ![0, 1, 2, 3].includes(answer)
+  ) {
+    return res.status(400).json({
+      error: "Enter a question, four options and a correct answer."
+    });
+  }
+
+  if (
+    image &&
+    (!image.startsWith("data:image/png;base64,") || image.length > 1800000)
+  ) {
+    return res.status(400).json({
+      error: "The drawing must be a PNG image within the allowed limit."
+    });
+  }
+
+  question.text = text;
+  question.options = options.map(option => String(option).trim());
+  question.answer = answer;
+  question.image = image;
+  question.subject = String(req.body.subject || "General").trim();
+  question.className = String(req.body.className || "").trim();
+  question.topic = String(req.body.topic || "").trim();
+
+  save();
+
+  res.json({ ok: true, question });
+});
 app.delete("/api/questions/:id", requireQuestionPermission, (req, res) => {
   const question = db.questions.find(q => q.id === req.params.id);
   if (!question) return res.status(404).json({ error: "Question not found." });
@@ -357,6 +601,75 @@ app.delete("/api/questions/:id", requireQuestionPermission, (req, res) => {
   db.questions = db.questions.filter(q => q.id !== question.id);
   save();
   res.json({ ok: true });
+});
+
+
+// EXAM TIMETABLE
+app.get("/api/timetable", requireAdmin, (req, res) => {
+  res.json(db.timetable || []);
+});
+
+app.post("/api/timetable", requireAdmin, (req, res) => {
+  const body = req.body || {};
+  const className = String(body.className || "").trim();
+  const subject = String(body.subject || "").trim();
+  const date = String(body.date || "").trim();
+  const startTime = String(body.startTime || "").trim();
+  const duration = Number(body.duration);
+
+  if (!className || !subject || !date || !startTime ||
+      !Number.isInteger(duration) || duration < 1 || duration > 480) {
+    return res.status(400).json({ error: "Complete all timetable fields correctly." });
+  }
+
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) ||
+      !/^([01]\d|2[0-3]):[0-5]\d$/.test(startTime) ||
+      Number.isNaN(new Date(date + "T" + startTime).getTime())) {
+    return res.status(400).json({ error: "Invalid examination date or start time." });
+  }
+
+  const item = {
+    id: Date.now().toString(36) + Math.random().toString(36).slice(2, 8),
+    className,
+    subject,
+    date,
+    startTime,
+    duration,
+    createdAt: new Date().toISOString()
+  };
+
+  db.timetable = db.timetable || [];
+  db.timetable.push(item);
+  save();
+  res.status(201).json(item);
+});
+
+app.delete("/api/timetable/:id", requireAdmin, (req, res) => {
+  db.timetable = db.timetable || [];
+  const before = db.timetable.length;
+  db.timetable = db.timetable.filter(item => item.id !== req.params.id);
+
+  if (db.timetable.length === before) {
+    return res.status(404).json({ error: "Timetable entry not found." });
+  }
+
+  save();
+  res.json({ ok: true });
+});
+
+app.get("/api/student/timetable", requireLogin, (req, res) => {
+  const user = currentUser(req);
+
+  if (!user || user.role !== "student") {
+    return res.status(403).json({ error: "Student account required." });
+  }
+
+  const className = String(user.className || "").trim().toLowerCase();
+  const entries = (db.timetable || [])
+    .filter(item => String(item.className || "").trim().toLowerCase() === className)
+    .sort((a, b) => (a.date + a.startTime).localeCompare(b.date + b.startTime));
+
+  res.json(entries);
 });
 
 // Exams
@@ -413,7 +726,8 @@ app.post("/api/exams", requireQuestionPermission, (req, res) => {
     paused: false,
     remaining: duration * 60,
     startedAt: null,
-    active: []
+    active: [],
+    alerts: []
   };
 
   db.exams.push(exam);
@@ -461,7 +775,55 @@ app.post("/api/exams/:id/control", requireAdmin, (req, res) => {
   save();
   res.json({ ok: true });
 });
+// Admin: delete an ended exam without deleting its saved results.
+app.delete("/api/exams/:id", requireAdmin, (req, res) => {
+  const exam = db.exams.find(e => e.id === req.params.id);
 
+  if (!exam) {
+    return res.status(404).json({ error: "Exam not found." });
+  }
+
+  if (exam.status !== "ended") {
+    return res.status(400).json({
+      error: "Only ended exams can be deleted."
+    });
+  }
+
+  db.exams = db.exams.filter(e => e.id !== exam.id);
+  save();
+  res.json({ ok: true, resultsPreserved: true });
+});
+
+// Admin: delete one student's saved result.
+app.delete("/api/results/:attemptId", requireAdmin, (req, res) => {
+  const attempt = db.attempts.find(a => a.id === req.params.attemptId);
+
+  if (!attempt || !attempt.result) {
+    return res.status(404).json({ error: "Result not found." });
+  }
+
+  attempt.result = null;
+  save();
+  res.json({ ok: true });
+});
+
+// Admin: delete all saved results for one exam.
+app.delete("/api/results/exam/:examId", requireAdmin, (req, res) => {
+  const matching = db.attempts.filter(
+    a => a.examId === req.params.examId && a.result
+  );
+
+  if (!matching.length) {
+    return res.status(404).json({ error: "No results found for this exam." });
+  }
+
+  matching.forEach(a => {
+    a.result = null;
+  });
+
+  save();
+  res.json({ ok: true, deleted: matching.length });
+});
 function examRemaining(exam) {
   if (exam.running && !exam.paused) {
     return Math.max(
@@ -480,12 +842,68 @@ app.get("/api/exams/:id/monitor", requireAdmin, (req, res) => {
     title: exam.title,
     status: exam.status,
     remaining: examRemaining(exam),
-    students: exam.active
+    students: exam.active,
+    alerts: (exam.alerts || []).slice(-100).reverse()
   });
 });
 
-// Student exam routes
-app.post("/api/student/start", requireLogin, (req, res) => {
+app.post("/api/student/exam-alert", requireLogin, (req, res) => {
+  const user = currentUser(req);
+
+  if (user.role !== "student") {
+    return res.status(403).json({ error: "Student account required." });
+  }
+
+  const exam = db.exams.find(e => e.id === String(req.body.examId || ""));
+
+  if (!exam || !exam.running || exam.status !== "running") {
+    return res.status(404).json({ error: "Active examination not found." });
+  }
+
+  const attempt = db.attempts.find(a =>
+    a.examId === exam.id &&
+    a.studentId === user.id &&
+    !a.submitted
+  );
+
+  if (!attempt) {
+    return res.status(403).json({ error: "No active examination attempt." });
+  }
+
+  if (req.body.type !== "tab_hidden") {
+    return res.status(400).json({ error: "Invalid alert type." });
+  }
+
+  exam.alerts = Array.isArray(exam.alerts) ? exam.alerts : [];
+
+  const now = Date.now();
+  const lastAlert = [...exam.alerts].reverse().find(a =>
+    a.studentId === user.id && a.type === "tab_hidden"
+  );
+
+  if (lastAlert && now - Date.parse(lastAlert.occurredAt) < 2000) {
+    return res.json({ ok: true, duplicate: true });
+  }
+
+  exam.alerts.push({
+    id: makeId("alert"),
+    studentId: user.id,
+    student: user.username,
+    className: user.className || "",
+    type: "tab_hidden",
+    occurredAt: new Date(now).toISOString()
+  });
+
+  if (exam.alerts.length > 500) {
+    exam.alerts = exam.alerts.slice(-500);
+  }
+
+  save();
+  res.json({ ok: true });
+});
+
+// Show the subjects available in an exam before the student starts.
+app.post("/api/student/subjects", requireLogin, (req, res) => {
   const user = currentUser(req);
 
   if (user.role !== "student") {
@@ -496,6 +914,7 @@ app.post("/api/student/start", requireLogin, (req, res) => {
   const exam = db.exams.find(e => e.code === code);
 
   if (!exam) return res.status(404).json({ error: "Invalid exam code." });
+
   if (Date.now() > Date.parse(exam.expiresAt)) {
     return res.status(410).json({ error: "This exam code has expired." });
   }
@@ -508,6 +927,84 @@ app.post("/api/student/start", requireLogin, (req, res) => {
   if (!exam.running || exam.status !== "running") {
     return res.status(403).json({ error: "The exam has not started." });
   }
+
+  const subjects = [...new Set(
+    exam.questionIds
+      .map(id => db.questions.find(q => q.id === id))
+      .filter(Boolean)
+      .map(q => String(q.subject || "General").trim() || "General")
+  )].sort();
+
+  res.json({
+    title: exam.title,
+    duration: exam.duration,
+    subjects
+  });
+});
+// Student exam routes
+
+app.post("/api/student/start", requireLogin, (req, res) => {
+  const user = currentUser(req);
+
+  if (user.role !== "student") {
+    return res.status(403).json({ error: "A student account is required." });
+  }
+
+  const code = String(req.body.code || "").trim().toUpperCase();
+  const exam = db.exams.find(e => e.code === code);
+
+  if (!exam) return res.status(404).json({ error: "Invalid exam code." });
+
+  if (Date.now() > Date.parse(exam.expiresAt)) {
+    return res.status(410).json({ error: "This exam code has expired." });
+  }
+
+  if (exam.className &&
+      exam.className.toLowerCase() !== String(user.className || "").toLowerCase()) {
+    return res.status(403).json({ error: "This exam is not assigned to your class." });
+  }
+
+  if (!exam.running || exam.status !== "running") {
+    return res.status(403).json({ error: "The exam has not started." });
+  }
+
+  const availableSubjects = [...new Set(
+    exam.questionIds
+      .map(id => db.questions.find(q => q.id === id))
+      .filter(Boolean)
+      .map(q => String(q.subject || "General").trim() || "General")
+  )];
+
+  const requestedSubjects = Array.isArray(req.body.subjects)
+    ? [...new Set(req.body.subjects.map(s => String(s).trim()).filter(Boolean))]
+    : [];
+
+  let selectedSubjects;
+
+  if (availableSubjects.length < 4) {
+    return res.status(400).json({
+      error: "This exam must have at least four available subjects."
+    });
+  }
+
+  if (
+    requestedSubjects.length < 4 ||
+    requestedSubjects.some(subject =>
+      !availableSubjects.some(
+        available => available.toLowerCase() === subject.toLowerCase()
+      )
+    )
+  ) {
+    return res.status(400).json({
+      error: "Choose at least four available subjects."
+    });
+  }
+
+  selectedSubjects = availableSubjects.filter(subject =>
+    requestedSubjects.some(
+      chosen => chosen.toLowerCase() === subject.toLowerCase()
+    )
+  );
 
   let attempt = db.attempts.find(
     a => a.examId === exam.id && a.studentId === user.id
@@ -523,6 +1020,8 @@ app.post("/api/student/start", requireLogin, (req, res) => {
     attempt.submitted = false;
     attempt.retakeApproved = false;
     attempt.answers = {};
+    attempt.questionOrder = null;
+    attempt.selectedSubjects = null;
   }
 
   if (!attempt) {
@@ -534,22 +1033,59 @@ app.post("/api/student/start", requireLogin, (req, res) => {
       answers: {},
       submitted: false
     };
+
     db.attempts.push(attempt);
+  }
+
+  const selectedIds = exam.questionIds.filter(id => {
+    const question = db.questions.find(q => q.id === id);
+    const subject = String(question?.subject || "General").trim() || "General";
+
+    return selectedSubjects.some(
+      chosen => chosen.toLowerCase() === subject.toLowerCase()
+    );
+  });
+
+  // A student cannot change subjects after beginning the exam.
+  if (
+    Array.isArray(attempt.questionOrder) &&
+    Array.isArray(attempt.selectedSubjects) &&
+    JSON.stringify([...attempt.selectedSubjects].sort()) !==
+    JSON.stringify([...selectedSubjects].sort())
+  ) {
+    return res.status(409).json({
+      error: "You already started this exam with a different subject selection."
+    });
+  }
+
+  // Save the student's randomized question order.
+  if (
+    !Array.isArray(attempt.questionOrder) ||
+    attempt.questionOrder.length !== selectedIds.length
+  ) {
+    attempt.questionOrder = shuffleArray(selectedIds);
+    attempt.selectedSubjects = selectedSubjects;
+    attempt.answers = {};
   }
 
   attempt.status = "writing";
   attempt.lastSeen = new Date().toISOString();
 
   let activeStudent = exam.active.find(s => s.studentId === user.id);
+
   if (!activeStudent) {
-    activeStudent = { studentId: user.id, student: user.username };
+    activeStudent = {
+      studentId: user.id,
+      student: user.username
+    };
+
     exam.active.push(activeStudent);
   }
 
   activeStudent.status = "writing";
   activeStudent.lastSeen = attempt.lastSeen;
 
-  const questions = exam.questionIds
+  const questions = attempt.questionOrder
     .map(id => db.questions.find(q => q.id === id))
     .filter(Boolean);
 
@@ -559,12 +1095,17 @@ app.post("/api/student/start", requireLogin, (req, res) => {
     examId: exam.id,
     title: exam.title,
     duration: exam.duration,
+    remainingSeconds: examRemaining(exam),
+    selectedSubjects: attempt.selectedSubjects || selectedSubjects,
+
     questions: questions.map(q => ({
       id: q.id,
       text: q.text,
       options: q.options,
-      image: q.image || ""
+      image: q.image || "",
+      subject: String(q.subject || "General").trim() || "General"
     })),
+
     answers: attempt.answers
   });
 });
@@ -596,17 +1137,21 @@ app.post("/api/student/save", requireLogin, (req, res) => {
 
 app.post("/api/student/submit", requireLogin, (req, res) => {
   const user = currentUser(req);
+
   if (user.role !== "student") {
     return res.status(403).json({ error: "Student account required." });
   }
 
   const exam = db.exams.find(e => e.id === req.body.examId);
+
   const attempt = db.attempts.find(
     a => a.examId === req.body.examId && a.studentId === user.id
   );
 
   if (!exam || !attempt || attempt.submitted) {
-    return res.status(409).json({ error: "Attempt unavailable or already submitted." });
+    return res.status(409).json({
+      error: "Attempt unavailable or already submitted."
+    });
   }
 
   const incoming = req.body.answers && typeof req.body.answers === "object"
@@ -615,7 +1160,11 @@ app.post("/api/student/submit", requireLogin, (req, res) => {
 
   attempt.answers = { ...attempt.answers, ...incoming };
 
-  const questions = exam.questionIds
+  const questionIds = Array.isArray(attempt.questionOrder)
+    ? attempt.questionOrder
+    : exam.questionIds;
+
+  const questions = questionIds
     .map(id => db.questions.find(q => q.id === id))
     .filter(Boolean);
 
@@ -623,22 +1172,55 @@ app.post("/api/student/submit", requireLogin, (req, res) => {
     q => Number(attempt.answers[q.id]) === q.answer
   ).length;
 
+  // Calculate each subject separately.
+  const subjectScores = {};
+
+  questions.forEach(q => {
+    const subject = String(q.subject || "General").trim() || "General";
+
+    if (!subjectScores[subject]) {
+      subjectScores[subject] = {
+        score: 0,
+        total: 0
+      };
+    }
+
+    subjectScores[subject].total++;
+
+    if (Number(attempt.answers[q.id]) === q.answer) {
+      subjectScores[subject].score++;
+    }
+  });
+
+  attempt.syncStatus = "pending";
+  attempt.syncedAt = null;
   attempt.submitted = true;
   attempt.status = "submitted";
+
   attempt.result = {
     student: user.username,
+    className: user.className || "",
     exam: exam.title,
     examId: exam.id,
     score,
     total: questions.length,
-    percentage: Math.round(score / Math.max(1, questions.length) * 100),
+    percentage: Math.round(
+      score / Math.max(1, questions.length) * 100
+    ),
+    subjectScores,
     submittedAt: new Date().toISOString()
   };
 
-  const activeStudent = exam.active.find(s => s.studentId === user.id);
-  if (activeStudent) activeStudent.status = "submitted";
+  const activeStudent = exam.active.find(
+    s => s.studentId === user.id
+  );
+
+  if (activeStudent) {
+    activeStudent.status = "submitted";
+  }
 
   save();
+
   res.json(attempt.result);
 });
 // Receive verified results from an offline CBT HUB server
@@ -778,6 +1360,102 @@ app.post("/api/offline/sync-results", (req, res) => {
     rejected
   });
 });
+
+// Student report cards - latest attempt per exam
+app.get("/api/student/report-cards", requireLogin, (req, res) => {
+  const user = currentUser(req);
+
+  if (user.role !== "student") {
+    return res.status(403).json({ error: "Student account required." });
+  }
+
+  const latestByExam = new Map();
+
+  db.attempts
+    .filter(a => a.studentId === user.id && a.result)
+    .sort((a, b) =>
+      new Date(b.result.submittedAt) - new Date(a.result.submittedAt)
+    )
+    .forEach(attempt => {
+      if (!latestByExam.has(attempt.examId)) {
+        latestByExam.set(attempt.examId, attempt);
+      }
+    });
+
+  const gradingScale = Array.isArray(db.settings.gradingScale)
+    ? db.settings.gradingScale
+    : [];
+
+  const getGrade = percentage => {
+    const grade = gradingScale.find(g =>
+      percentage >= Number(g.min) && percentage <= Number(g.max)
+    );
+    return grade ? grade.grade : "—";
+  };
+
+  const reports = [...latestByExam.values()].map(attempt => {
+    const result = attempt.result;
+    const className = String(result.className || "Class not recorded");
+
+    const latestClassAttempts = new Map();
+
+    db.attempts
+      .filter(a =>
+        a.examId === attempt.examId &&
+        a.result &&
+        String(a.result.className || "Class not recorded") === className
+      )
+      .sort((a, b) =>
+        new Date(b.result.submittedAt) - new Date(a.result.submittedAt)
+      )
+      .forEach(a => {
+        if (!latestClassAttempts.has(a.studentId)) {
+          latestClassAttempts.set(a.studentId, a);
+        }
+      });
+
+    const classResults = [...latestClassAttempts.values()];
+    const percentage = Number(result.percentage) || 0;
+
+    const classPosition = 1 + classResults.filter(a =>
+      Number(a.result.percentage) > percentage
+    ).length;
+
+    const subjects = Object.entries(result.subjectScores || {}).map(
+      ([subject, scores]) => {
+        const score = Number(scores.score) || 0;
+        const total = Number(scores.total) || 0;
+        const subjectPercentage = Math.round(
+          score / Math.max(1, total) * 100
+        );
+
+        return {
+          subject,
+          score,
+          total,
+          percentage: subjectPercentage,
+          grade: getGrade(subjectPercentage)
+        };
+      }
+    );
+
+    return {
+      ...result,
+      attemptId: attempt.id,
+      subjects,
+      overallGrade: getGrade(percentage),
+      classPosition,
+      classSize: classResults.length
+    };
+  });
+
+  reports.sort((a, b) =>
+    new Date(b.submittedAt) - new Date(a.submittedAt)
+  );
+
+  res.json(reports);
+});
+
 // Student result history
 app.get("/api/student/results", requireLogin, (req, res) => {
   const user = currentUser(req);
@@ -802,11 +1480,69 @@ app.get("/api/results", requireStaff, (req, res) => {
       user.role === "admin" ||
       db.exams.find(e => e.id === a.examId)?.creator === user.id
     ))
-    .map(a => ({ ...a.result, attemptId: a.id }));
+    .map(a => ({
+      ...a.result,
+      attemptId: a.id,
+      examId: a.examId
+    }));
 
   res.json(results);
 });
+// Download exam results as CSV
+app.get("/api/results/export.csv", requireStaff, (req, res) => {
+  const user = currentUser(req);
 
+  const results = db.attempts
+    .filter(a => a.result && (
+      user.role === "admin" ||
+      db.exams.find(e => e.id === a.examId)?.creator === user.id
+    ))
+    .map(a => a.result);
+
+  const columns = [
+    "Student",
+    "Class",
+    "Exam",
+    "Score",
+    "Total",
+    "Percentage",
+    "Date"
+  ];
+
+  const csvCell = value => {
+    let text = String(value ?? "");
+
+    // Prevent spreadsheet formula injection.
+    if (/^[=+\-@]/.test(text)) {
+      text = "'" + text;
+    }
+
+    return '"' + text.replace(/"/g, '""') + '"';
+  };
+
+  const rows = results.map(result => [
+    result.student,
+    result.className || "Class not recorded",
+    result.exam,
+    result.score,
+    result.total,
+    result.percentage + "%",
+    result.submittedAt
+  ]);
+
+  const csv = [
+    columns.map(csvCell).join(","),
+    ...rows.map(row => row.map(csvCell).join(","))
+  ].join("\r\n");
+
+  res.setHeader("Content-Type", "text/csv; charset=utf-8");
+  res.setHeader(
+    "Content-Disposition",
+    'attachment; filename="cbt-results.csv"'
+  );
+
+  res.send("\uFEFF" + csv);
+});
 app.post("/api/retakes/:id/approve", requireAdmin, (req, res) => {
   const attempt = db.attempts.find(
     a => a.id === req.params.id && a.submitted
@@ -818,11 +1554,77 @@ app.post("/api/retakes/:id/approve", requireAdmin, (req, res) => {
   save();
   res.json({ ok: true });
 });
+// OFFLINE MODE: Administrator checks local synchronization status
+app.get("/api/offline/sync-status", requireAdmin, (req, res) => {
+  const pending = db.attempts.filter(
+    attempt => attempt.submitted && !attempt.syncedAt
+  );
+
+  const synced = db.attempts.filter(
+    attempt => attempt.submitted && attempt.syncedAt
+  );
+
+  res.json({
+    mode: "offline-ready",
+    pendingResults: pending.length,
+    syncedResults: synced.length,
+    totalSubmitted: pending.length + synced.length
+  });
+});// OFFLINE MODE: Export submitted results for backup
+app.get("/api/offline/export-results", requireAdmin, (req, res) => {
+  const results = db.attempts
+    .filter(attempt => attempt.submitted && attempt.result)
+    .map(attempt => ({
+      attemptId: attempt.id,
+      examId: attempt.examId,
+      studentId: attempt.studentId,
+      student: attempt.student,
+      result: attempt.result,
+      syncStatus: attempt.syncStatus || "pending",
+      syncedAt: attempt.syncedAt || null
+    }));
+
+  const backup = {
+    format: "cbt-hub-results-v1",
+    exportedAt: new Date().toISOString(),
+    results
+  };
+
+  res.setHeader(
+    "Content-Disposition",
+    'attachment; filename="cbt-hub-results-backup.json"'
+  );
+  res.setHeader("Content-Type", "application/json");
+  res.send(JSON.stringify(backup, null, 2));
+});
+// PHONE LOCAL NETWORK ADDRESS
+app.get("/api/network", (req, res) => {
+  const interfaces = os.networkInterfaces();
+  const addresses = [];
+
+  for (const entries of Object.values(interfaces)) {
+    for (const entry of entries || []) {
+      if (entry && entry.family === "IPv4" && !entry.internal) {
+        addresses.push({
+          address: entry.address,
+          url: `http://${entry.address}:${PORT}`
+        });
+      }
+    }
+  }
+
+  res.setHeader("Cache-Control", "no-store");
+
+  res.json({
+    listening: "0.0.0.0",
+       port: Number(PORT),
+    localAddresses: addresses 
+  });
+});
 
 app.get("*", (req, res) => {
   res.sendFile(path.join(__dirname, "public", "index.html"));
 });
-
 app.listen(PORT, "0.0.0.0", () => {
   console.log("CBT HUB running on port " + PORT);
 });
