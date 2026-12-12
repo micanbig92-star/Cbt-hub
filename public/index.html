@@ -1624,12 +1624,19 @@ ${result.subjectScores
   alert(e.message);
  }
 }
+
 </script>
 
 <script src="/question-generator.js"></script>
 
-init();
+<script>
+  window.addEventListener("DOMContentLoaded", function () {
+    if (typeof init === "function") {
+      init();
+    }
+  });
 </script>
 
 </body>
 </html>
+
