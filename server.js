@@ -725,7 +725,8 @@ app.post("/api/exams", requireQuestionPermission, (req, res) => {
     paused: false,
     remaining: duration * 60,
     startedAt: null,
-    active: []
+    active: [],
+    alerts: []
   };
 
   db.exams.push(exam);
@@ -840,9 +841,66 @@ app.get("/api/exams/:id/monitor", requireAdmin, (req, res) => {
     title: exam.title,
     status: exam.status,
     remaining: examRemaining(exam),
-    students: exam.active
+    students: exam.active,
+    alerts: (exam.alerts || []).slice(-100).reverse()
   });
 });
+
+app.post("/api/student/exam-alert", requireLogin, (req, res) => {
+  const user = currentUser(req);
+
+  if (user.role !== "student") {
+    return res.status(403).json({ error: "Student account required." });
+  }
+
+  const exam = db.exams.find(e => e.id === String(req.body.examId || ""));
+
+  if (!exam || !exam.running || exam.status !== "running") {
+    return res.status(404).json({ error: "Active examination not found." });
+  }
+
+  const attempt = db.attempts.find(a =>
+    a.examId === exam.id &&
+    a.studentId === user.id &&
+    !a.submitted
+  );
+
+  if (!attempt) {
+    return res.status(403).json({ error: "No active examination attempt." });
+  }
+
+  if (req.body.type !== "tab_hidden") {
+    return res.status(400).json({ error: "Invalid alert type." });
+  }
+
+  exam.alerts = Array.isArray(exam.alerts) ? exam.alerts : [];
+
+  const now = Date.now();
+  const lastAlert = [...exam.alerts].reverse().find(a =>
+    a.studentId === user.id && a.type === "tab_hidden"
+  );
+
+  if (lastAlert && now - Date.parse(lastAlert.occurredAt) < 2000) {
+    return res.json({ ok: true, duplicate: true });
+  }
+
+  exam.alerts.push({
+    id: makeId("alert"),
+    studentId: user.id,
+    student: user.username,
+    className: user.className || "",
+    type: "tab_hidden",
+    occurredAt: new Date(now).toISOString()
+  });
+
+  if (exam.alerts.length > 500) {
+    exam.alerts = exam.alerts.slice(-500);
+  }
+
+  save();
+  res.json({ ok: true });
+});
+
 // Show the subjects available in an exam before the student starts.
 app.post("/api/student/subjects", requireLogin, (req, res) => {
   const user = currentUser(req);

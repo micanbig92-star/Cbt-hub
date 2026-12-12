@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#102b55">
 <title>MICAN CBT HUB | School Examination Portal</title>
+<script src="/question-generator.js"></script>
 <style>
 :root{--school-color:#2563eb;font-family:Arial,sans-serif;color:#17243b;background:#f3f6fb}
 *{box-sizing:border-box}
@@ -62,6 +63,7 @@ textarea{min-height:75px}
 <script>
 const app=document.getElementById("app");
 let me=null,tab="overview",exam=null,answers={},timerId=null,saveId=null;
+let monitoringExamId=null,monitorPollId=null,lastExamAlertAt=0,examPageSwitchReported=false;
 let examSecondsRemaining=0,examSubjectIndex=0,examQuestionIndex=0;
 let drawingData="";
 let schoolBranding={schoolName:"MICAN CBT HUB",primaryColor:"#2563eb",academicSession:"",term:""};
@@ -718,6 +720,11 @@ ${typeof window.renderOfflineQuestionGenerator === "function"
   : '<div class="panel error">Question generator failed to load. Refresh the page and try again.</div>'}
  <details class="panel">
  <summary><b>Question bank (${list.length})</b></summary>
+ <div style="margin:12px 0">
+  <button type="button" class="danger" onclick="deleteAllQuestions()">
+   Delete All Questions
+  </button>
+ </div>
  <label>Search questions</label>
  <input id="questionSearch" type="search"
   placeholder="Search question, subject, class or topic..."
@@ -843,6 +850,45 @@ async function deleteQuestion(id){
  }catch(e){alert(e.message)}
 }
 
+
+async function deleteAllQuestions(){
+ try{
+  const list = await api("/api/questions");
+
+  if(!list.length){
+   alert("There are no questions to delete.");
+   return;
+  }
+
+  const confirmed = confirm(
+   "WARNING: You are about to delete ALL " + list.length +
+   " questions. This cannot be undone. Continue?"
+  );
+
+  if(!confirmed)return;
+
+  const secondConfirm = confirm(
+   "Final confirmation: permanently delete all " +
+   list.length + " questions?"
+  );
+
+  if(!secondConfirm)return;
+
+  for(const q of list){
+   await api("/api/questions/"+encodeURIComponent(q.id),{
+    method:"DELETE"
+   });
+  }
+
+  alert("All " + list.length + " questions have been deleted.");
+  loadTab();
+ }catch(e){
+  alert("Delete operation stopped: " + e.message +
+   "\nSome questions may already have been deleted.");
+  loadTab();
+ }
+}
+
 // EXAM MANAGEMENT
 async function exams(el){
  const [examList,questionList]=await Promise.all([
@@ -902,7 +948,20 @@ async function exams(el){
     ${e.status==="ended"?`<button class="danger" onclick="deleteEndedExam('${e.id}','${esc(e.title)}')">Delete ended exam</button>`:""}
    </div>`:""}
  </div>`).join("")||"<p>No exams created yet.</p>"}
- </section>`;
+ </section>
+ ${monitoringExamId?`
+ <section class="panel">
+  <div class="row" style="justify-content:space-between">
+   <h2>Live examination monitoring</h2>
+   <button class="secondary" onclick="stopExamMonitoring()">Close monitor</button>
+  </div>
+  <p id="monitorSummary" class="muted">Loading monitoring information...</p>
+  <h3>Examination malpractice alerts</h3>
+  <p class="muted">Page-switch alerts are warnings for administrator review, not proof of cheating.</p>
+  <div id="malpracticeAlerts"></div>
+ </section>`:""}
+ `;
+ if(monitoringExamId)await refreshExamMonitor();
 }
 
 async function timetable(el){
@@ -999,13 +1058,46 @@ async function controlExam(id,action){
 }
 
 async function monitor(id){
+ monitoringExamId=id;
+ clearInterval(monitorPollId);
+ await loadTab();
+ monitorPollId=setInterval(refreshExamMonitor,3000);
+}
+
+async function refreshExamMonitor(){
+ if(!monitoringExamId)return;
+
  try{
-  const data=await api("/api/exams/"+id+"/monitor");
-  alert(
-   `${data.title}\nStatus: ${data.status}\nStudents: ${data.students.length}\n`+
-   data.students.map(s=>s.student+": "+s.status).join("\n")
-  );
- }catch(e){alert(e.message)}
+  const data=await api("/api/exams/"+monitoringExamId+"/monitor");
+  const summary=document.getElementById("monitorSummary");
+  const list=document.getElementById("malpracticeAlerts");
+
+  if(summary){
+   summary.textContent=`${data.title} · ${data.status} · ${data.students.length} student(s)`;
+  }
+
+  if(list){
+   const alerts=data.alerts||[];
+   list.innerHTML=alerts.length?alerts.map(a=>`
+    <div class="item">
+     <b>${esc(a.student||"Student")}</b>
+     <p>Class: ${esc(a.className||"Not recorded")}</p>
+     <p>${new Date(a.occurredAt).toLocaleString()}</p>
+     <span class="pill">Left examination page</span>
+    </div>
+   `).join(""):"<p class='muted'>No page-switch alerts recorded for this exam.</p>";
+  }
+ }catch(e){
+  const list=document.getElementById("malpracticeAlerts");
+  if(list)list.innerHTML=errorBox(e.message);
+ }
+}
+
+function stopExamMonitoring(){
+ clearInterval(monitorPollId);
+ monitorPollId=null;
+ monitoringExamId=null;
+ loadTab();
 }
 
 // RESULTS
@@ -1443,6 +1535,31 @@ function renderExam(){
  },15000);
 }
 
+document.addEventListener("visibilitychange",()=>{
+ if(document.hidden && exam && exam.examId){
+  const now=Date.now();
+  if(now-lastExamAlertAt<2000)return;
+  lastExamAlertAt=now;
+  examPageSwitchReported=true;
+
+  fetch("/api/student/exam-alert",{
+   method:"POST",
+   credentials:"same-origin",
+   headers:{"Content-Type":"application/json"},
+   body:JSON.stringify({
+    examId:exam.examId,
+    type:"tab_hidden"
+   }),
+   keepalive:true
+  }).catch(()=>{});
+ }
+
+ if(!document.hidden && examPageSwitchReported){
+  examPageSwitchReported=false;
+  alert("Notice: Leaving the examination page has been reported to your administrator.");
+ }
+});
+
 function renderExamPage(){
  if(!exam)return;
 
@@ -1625,10 +1742,10 @@ ${result.subjectScores
  }
 }
 
-<script src="/question-generator.js"></script>
-
 init();
 </script>
+
+<script src="/question-generator.js"></script>
 
 </body>
 </html>
