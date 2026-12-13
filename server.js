@@ -2091,6 +2091,62 @@ app.get("/api/network", (req, res) => {
 app.get("*", (req, res) => {
   res.sendFile(path.join(__dirname, "public", "index.html"));
 });
-app.listen(PORT, "0.0.0.0", () => {
-  console.log("CBT HUB running on port " + PORT);
-});
+
+async function initializePersistentDatabase() {
+  const configured = !!(
+    process.env.SUPABASE_URL &&
+    process.env.SUPABASE_SECRET_KEY
+  );
+
+  // Allow local offline operation without Supabase credentials.
+  if (!configured) {
+    if (process.env.RENDER) {
+      throw new Error("Supabase credentials are required on Render.");
+    }
+
+    console.warn("Supabase not configured. Using local database.");
+    return;
+  }
+
+  const rows = await supabaseRequest(
+    "app_state?select=payload&id=eq.primary"
+  );
+
+  if (Array.isArray(rows) && rows.length === 1) {
+    const saved = rows[0].payload;
+
+    if (!saved || typeof saved !== "object" ||
+        !Array.isArray(saved.users)) {
+      throw new Error("Supabase database data is invalid.");
+    }
+
+    db = { ...blankDB(), ...saved };
+    db.settings = {
+      ...blankDB().settings,
+      ...(saved.settings || {})
+    };
+
+    const temp = DB_FILE + ".tmp";
+    fs.writeFileSync(temp, JSON.stringify(db, null, 2));
+    fs.renameSync(temp, DB_FILE);
+
+    console.log("Existing database loaded from Supabase.");
+    return;
+  }
+
+  throw new Error(
+    "Supabase database record was not found. Startup cancelled to protect your data."
+  );
+}
+
+initializePersistentDatabase()
+  .then(() => {
+    app.listen(PORT, "0.0.0.0", () => {
+      console.log("CBT HUB running on port " + PORT);
+    });
+  })
+  .catch(error => {
+    console.error("DATABASE STARTUP FAILED:", error.message);
+    process.exit(1);
+  });
+
