@@ -74,8 +74,11 @@ function shuffleArray(items) {
 
   return shuffled;
 }
+
+
 function currentUser(req) {
-  return db.users.find(user => user.id === req.session.uid);
+  if (!req.session || !req.session.uid) return null;
+  return db.users.find(user => user.id === req.session.uid) || null;
 }
 
 function safeUser(user) {
@@ -84,6 +87,8 @@ function safeUser(user) {
     username: user.username,
     role: user.role,
     className: user.className || "",
+    schoolId: user.schoolId || null,
+    schoolName: user.schoolName || "",
     approved: user.approved !== false,
     canManageQuestions: !!user.canManageQuestions
   };
@@ -97,44 +102,60 @@ function requireLogin(req, res, next) {
 }
 
 function requireAdmin(req, res, next) {
-  if (!currentUser(req)) {
+  const user = currentUser(req);
+
+  if (!user) {
     return res.status(401).json({ error: "Please sign in." });
   }
-  if (currentUser(req).role !== "admin") {
-    return res.status(403).json({ error: "Administrator access only." });
+
+  if (user.role !== "admin") {
+    return res.status(403).json({ error: "Main administrator access only." });
   }
+
   next();
 }
 
-app.get("/api/supabase/status", requireAdmin, async (req, res) => {
-  try {
-    const result = await checkSupabaseConnection();
-    res.status(result.connected ? 200 : 503).json(result);
-  } catch {
-    res.status(503).json({
-      configured: false,
-      connected: false,
-      reason: "connection_check_failed"
-    });
+function requireSchoolAdmin(req, res, next) {
+  const user = currentUser(req);
+
+  if (!user) {
+    return res.status(401).json({ error: "Please sign in." });
   }
-});
+
+  if (user.role !== "school_admin" || user.approved === false) {
+    return res.status(403).json({ error: "Approved school administrator access required." });
+  }
+
+  next();
+}
 
 function requireStaff(req, res, next) {
   const user = currentUser(req);
-  if (!user) return res.status(401).json({ error: "Please sign in." });
 
-  if (!["admin", "teacher"].includes(user.role) || user.approved === false) {
+  if (!user) {
+    return res.status(401).json({ error: "Please sign in." });
+  }
+
+  if (
+    !["admin", "school_admin", "teacher"].includes(user.role) ||
+    user.approved === false
+  ) {
     return res.status(403).json({ error: "Approved staff access required." });
   }
+
   next();
 }
 
 function requireQuestionPermission(req, res, next) {
   const user = currentUser(req);
-  if (!user) return res.status(401).json({ error: "Please sign in." });
+
+  if (!user) {
+    return res.status(401).json({ error: "Please sign in." });
+  }
 
   if (
     user.role === "admin" ||
+    user.role === "school_admin" ||
     (user.role === "teacher" &&
       user.approved !== false &&
       user.canManageQuestions === true)
@@ -146,6 +167,7 @@ function requireQuestionPermission(req, res, next) {
     error: "You do not have permission to manage questions."
   });
 }
+
 
 app.use(express.json({ limit: "8mb" }));
 
