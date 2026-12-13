@@ -377,7 +377,59 @@ app.post("/api/logout", (req, res) => {
 });
 
 // Admin account management
+// MAIN ADMINISTRATOR - VIEW AND APPROVE SCHOOL REGISTRATIONS
 
+app.get("/api/schools", requireAdmin, (req, res) => {
+  res.json(
+    (db.schools || []).map(school => ({
+      id: school.id,
+      name: school.name,
+      adminUsername: school.adminUsername,
+      approvalStatus: school.approvalStatus,
+      createdAt: school.createdAt
+    }))
+  );
+});
+
+app.patch("/api/schools/:id/approval", requireAdmin, (req, res) => {
+  const school = (db.schools || []).find(s => s.id === req.params.id);
+
+  if (!school) {
+    return res.status(404).json({ error: "School not found." });
+  }
+
+  const status = String(req.body.status || "").toLowerCase();
+
+  if (!["approved", "rejected", "pending"].includes(status)) {
+    return res.status(400).json({ error: "Invalid approval status." });
+  }
+
+  school.approvalStatus = status;
+
+  const schoolAdmin = db.users.find(
+    u => u.schoolId === school.id && u.role === "school_admin"
+  );
+
+  if (schoolAdmin) {
+    schoolAdmin.approved = status === "approved";
+  }
+
+  try {
+    save();
+    res.json({
+      ok: true,
+      message: `School ${status}.`,
+      school: {
+        id: school.id,
+        name: school.name,
+        approvalStatus: school.approvalStatus
+      }
+    });
+  } catch (error) {
+    console.error("School approval update failed:", error);
+    res.status(500).json({ error: "Could not update school approval." });
+  }
+});
 // SCHOOL CUSTOMIZATION - ADMIN ONLY
 app.get("/api/school-settings", requireAdmin, (req, res) => {
   res.json(db.settings);
