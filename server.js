@@ -138,7 +138,10 @@ function requireStaff(req, res, next) {
     return res.status(401).json({ error: "Please sign in." });
   }
 
-  if (!["admin", "teacher"].includes(user.role) || user.approved === false) {
+  if (
+    !["admin", "school_admin", "teacher"].includes(user.role) ||
+    user.approved === false
+  ) {
     return res.status(403).json({ error: "Approved staff access required." });
   }
 
