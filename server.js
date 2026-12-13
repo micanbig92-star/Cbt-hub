@@ -179,7 +179,18 @@ app.use(session({
     maxAge: 12 * 60 * 60 * 1000
   }
 }));
-
+app.get("/api/supabase/status", requireAdmin, async (req, res) => {
+  try {
+    const result = await checkSupabaseConnection();
+    res.status(result.connected ? 200 : 503).json(result);
+  } catch {
+    res.status(503).json({
+      configured: false,
+      connected: false,
+      reason: "connection_check_failed"
+    });
+  }
+});
 app.use(express.static(path.join(__dirname, "public")));
 
 app.get("/api/status", (req, res) => {
