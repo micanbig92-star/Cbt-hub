@@ -47,7 +47,8 @@ try {
 } catch {
   db = blankDB();
 }
-
+// Add missing schools list without replacing saved records.
+db.schools = Array.isArray(db.schools) ? db.schools : [];
 // Add missing school settings without replacing saved records.
 db.settings = {
   ...blankDB().settings,
