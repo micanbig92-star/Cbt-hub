@@ -1025,24 +1025,39 @@ app.get("/api/student/timetable", requireLogin, (req, res) => {
   res.json(entries);
 });
 
-// Exams
+// EXAMS - SCHOOL DATA ISOLATION
+
 app.get("/api/exams", requireStaff, (req, res) => {
   const user = currentUser(req);
 
-  res.json(db.exams
-    .filter(e => user.role === "admin" || e.creator === user.id)
-    .map(e => ({
-      id: e.id,
-      title: e.title,
-      code: e.code,
-      className: e.className,
-      expiresAt: e.expiresAt,
-      duration: e.duration,
-      status: e.status
-    })));
+  const exams = db.exams.filter(e => {
+    if (user.role === "admin") return true;
+
+    if (user.role === "school_admin") {
+      return e.schoolId === user.schoolId;
+    }
+
+    if (user.schoolId) {
+      return e.schoolId === user.schoolId && e.creator === user.id;
+    }
+
+    return e.creator === user.id;
+  });
+
+  res.json(exams.map(e => ({
+    id: e.id,
+    title: e.title,
+    code: e.code,
+    className: e.className,
+    expiresAt: e.expiresAt,
+    duration: e.duration,
+    status: e.status
+  })));
 });
 
 app.post("/api/exams", requireQuestionPermission, (req, res) => {
+  const user = currentUser(req);
+
   const questionIds = Array.isArray(req.body.questionIds)
     ? req.body.questionIds
     : [];
@@ -1053,8 +1068,26 @@ app.post("/api/exams", requireQuestionPermission, (req, res) => {
 
   const title = String(req.body.title || "").trim();
 
-  if (!title || !questions.length) {
-    return res.status(400).json({ error: "Exam title and questions are required." });
+  if (
+    !title ||
+    !questions.length ||
+    questions.length !== questionIds.length
+  ) {
+    return res.status(400).json({
+      error: "Exam title and valid questions are required."
+    });
+  }
+
+  if (user.role !== "admin") {
+    const belongsToSchool = questions.every(q =>
+      q.schoolId === (user.schoolId || null)
+    );
+
+    if (!belongsToSchool) {
+      return res.status(403).json({
+        error: "You can only use questions belonging to your school."
+      });
+    }
   }
 
   let code;
@@ -1062,8 +1095,15 @@ app.post("/api/exams", requireQuestionPermission, (req, res) => {
     code = Math.random().toString(36).slice(2, 8).toUpperCase();
   } while (db.exams.some(e => e.code === code));
 
-  const duration = Math.max(1, Math.min(480, Number(req.body.duration) || 60));
-  const expiryHours = Math.max(1, Math.min(720, Number(req.body.expiryHours) || 24));
+  const duration = Math.max(
+    1,
+    Math.min(480, Number(req.body.duration) || 60)
+  );
+
+  const expiryHours = Math.max(
+    1,
+    Math.min(720, Number(req.body.expiryHours) || 24)
+  );
 
   const exam = {
     id: makeId("e"),
@@ -1072,7 +1112,8 @@ app.post("/api/exams", requireQuestionPermission, (req, res) => {
     className: String(req.body.className || "").trim(),
     duration,
     questionIds: questions.map(q => q.id),
-    creator: currentUser(req).id,
+    creator: user.id,
+    schoolId: user.role === "admin" ? null : (user.schoolId || null),
     expiresAt: new Date(Date.now() + expiryHours * 3600000).toISOString(),
     status: "scheduled",
     running: false,
