@@ -1136,9 +1136,25 @@ app.post("/api/exams", requireQuestionPermission, (req, res) => {
   });
 });
 
-app.post("/api/exams/:id/control", requireAdmin, (req, res) => {
+app.post("/api/exams/:id/control", requireStaff, (req, res) => {
+  const user = currentUser(req);
   const exam = db.exams.find(e => e.id === req.params.id);
-  if (!exam) return res.status(404).json({ error: "Exam not found." });
+
+  if (!exam) {
+    return res.status(404).json({ error: "Exam not found." });
+  }
+
+  if (
+    user.role !== "admin" &&
+    (
+      user.role !== "school_admin" ||
+      exam.schoolId !== user.schoolId
+    )
+  ) {
+    return res.status(403).json({
+      error: "You cannot control another school's examination."
+    });
+  }
 
   const action = req.body.action;
 
@@ -1148,20 +1164,24 @@ app.post("/api/exams/:id/control", requireAdmin, (req, res) => {
     exam.status = "running";
     exam.startedAt = Date.now();
     exam.remaining = exam.duration * 60;
+
   } else if (action === "pause" && exam.running && !exam.paused) {
     exam.remaining = Math.max(
       0,
       exam.remaining - Math.floor((Date.now() - exam.startedAt) / 1000)
     );
     exam.paused = true;
+
   } else if (action === "resume" && exam.running && exam.paused) {
     exam.startedAt = Date.now();
     exam.paused = false;
+
   } else if (action === "end") {
     exam.running = false;
     exam.paused = true;
     exam.status = "ended";
     exam.remaining = 0;
+
   } else {
     return res.status(400).json({ error: "Invalid exam action." });
   }
@@ -1170,11 +1190,21 @@ app.post("/api/exams/:id/control", requireAdmin, (req, res) => {
   res.json({ ok: true });
 });
 // Admin: delete an ended exam without deleting its saved results.
-app.delete("/api/exams/:id", requireAdmin, (req, res) => {
+app.delete("/api/exams/:id", requireStaff, (req, res) => {
+  const user = currentUser(req);
   const exam = db.exams.find(e => e.id === req.params.id);
 
   if (!exam) {
     return res.status(404).json({ error: "Exam not found." });
+  }
+
+  if (
+    user.role !== "admin" &&
+    (user.role !== "school_admin" || exam.schoolId !== user.schoolId)
+  ) {
+    return res.status(403).json({
+      error: "You cannot delete another school's examination."
+    });
   }
 
   if (exam.status !== "ended") {
@@ -1185,6 +1215,7 @@ app.delete("/api/exams/:id", requireAdmin, (req, res) => {
 
   db.exams = db.exams.filter(e => e.id !== exam.id);
   save();
+
   res.json({ ok: true, resultsPreserved: true });
 });
 
@@ -1228,16 +1259,42 @@ function examRemaining(exam) {
   return exam.remaining;
 }
 
-app.get("/api/exams/:id/monitor", requireAdmin, (req, res) => {
+app.get("/api/exams/:id/monitor", requireStaff, (req, res) => {
+  const user = currentUser(req);
   const exam = db.exams.find(e => e.id === req.params.id);
-  if (!exam) return res.status(404).json({ error: "Exam not found." });
+
+  if (!exam) {
+    return res.status(404).json({ error: "Exam not found." });
+  }
+
+  if (
+    user.role !== "admin" &&
+    (user.role !== "school_admin" || exam.schoolId !== user.schoolId)
+  ) {
+    return res.status(403).json({
+      error: "You cannot monitor another school's examination."
+    });
+  }
+
+  const students = db.users
+    .filter(u => u.role === "student" && u.schoolId === exam.schoolId)
+    .map(u => ({
+      id: u.id,
+      username: u.username
+    }));
+
+  const attempts = db.examAttempts.filter(a => a.examId === exam.id);
 
   res.json({
-    title: exam.title,
-    status: exam.status,
-    remaining: examRemaining(exam),
-    students: exam.active,
-    alerts: (exam.alerts || []).slice(-100).reverse()
+    exam: {
+      id: exam.id,
+      title: exam.title,
+      status: exam.status,
+      remaining: examRemaining(exam)
+    },
+    students,
+    attempts,
+    alerts: db.malpracticeAlerts.filter(a => a.examId === exam.id)
   });
 });
 
