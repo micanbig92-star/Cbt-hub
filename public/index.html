@@ -142,8 +142,8 @@ async function init(){
 
 function authScreen(setup){
  const adminForm=setup?`
-  <h2>Create administrator account</h2>
-  <p class="muted">This first account becomes the CBT HUB administrator.</p>
+  <h2>Create Main Administrator account</h2>
+  <p class="muted">This first account becomes the owner of MICAN CBT HUB.</p>
   <form onsubmit="login(event,true)">
    <label>Admin username</label>
    <input name="username" required minlength="3">
@@ -151,30 +151,63 @@ function authScreen(setup){
    <input name="password" type="password" required minlength="10">
    <button style="width:100%;margin-top:16px">Create admin account</button>
   </form>`:`
-  <h2>Sign in</h2>
-  <form onsubmit="login(event,false)">
-   <label>Username</label>
-   <input name="username" required minlength="3">
-   <label>Password</label>
-   <input name="password" type="password" required>
-   <button style="width:100%;margin-top:16px">Sign in</button>
-  </form>
-  <hr style="border:0;border-top:1px solid #e3eaf3;margin:22px 0">
-  <h2>New student?</h2>
-  <p class="muted">Create your own student account to take examinations.</p>
-  <form onsubmit="registerStudent(event)">
-   <label>Choose username</label>
-   <input name="username" required minlength="3" autocomplete="username">
-   <label>Create password (at least 8 characters)</label>
-   <input name="password" type="password" required minlength="8" autocomplete="new-password">
-   <label>Class</label>
-   <input name="className" placeholder="Example: SS2">
-   <button class="secondary" style="width:100%;margin-top:14px">Create student account</button>
-  </form>`;
+  <div id="loginPanel">
+   <h2>Sign in</h2>
+   <form onsubmit="login(event,false)">
+    <label>Username</label>
+    <input name="username" required minlength="3">
+    <label>Password</label>
+    <input name="password" type="password" required>
+    <button style="width:100%;margin-top:16px">Sign in</button>
+   </form>
+  </div>
+
+  <div style="border-top:1px solid #e3eaf3;margin-top:22px;padding-top:18px">
+   <h3>New school?</h3>
+   <p class="muted">Register your school to request access to MICAN CBT HUB.</p>
+   <button class="secondary" style="width:100%" onclick="showSchoolRegistration()">
+    Register a school
+   </button>
+  </div>
+
+  <div style="border-top:1px solid #e3eaf3;margin-top:22px;padding-top:18px">
+   <h3>New student?</h3>
+   <p class="muted">Create your student account to take examinations.</p>
+   <form onsubmit="registerStudent(event)">
+    <label>Choose username</label>
+    <input name="username" required minlength="3" autocomplete="username">
+    <label>Create password (at least 8 characters)</label>
+    <input name="password" type="password" required minlength="8" autocomplete="new-password">
+    <label>Class</label>
+    <input name="className" placeholder="Example: SS2">
+    <button class="secondary" style="width:100%;margin-top:14px">Create student account</button>
+   </form>
+  </div>`;
 
  shell(`<section class="panel auth">
-  <h1>Welcome to CBT HUB</h1>
+  <h1>Welcome to MICAN CBT HUB</h1>
   ${adminForm}
+ </section>`);
+}
+
+function showSchoolRegistration(){
+ shell(`<section class="panel auth">
+  <button class="secondary" onclick="init()">← Back to sign in</button>
+  <h1>Register Your School</h1>
+  <p class="muted">Create your school's administrator account. Your registration must be approved by the Main Administrator before you can sign in.</p>
+
+  <form onsubmit="registerSchool(event)">
+   <label>School name</label>
+   <input name="schoolName" required minlength="3" maxlength="100" placeholder="Enter your school name">
+
+   <label>Administrator username</label>
+   <input name="username" required minlength="3" autocomplete="username" placeholder="Choose a username">
+
+   <label>Password (at least 8 characters)</label>
+   <input name="password" type="password" required minlength="8" autocomplete="new-password">
+
+   <button style="width:100%;margin-top:18px">Submit school registration</button>
+  </form>
  </section>`);
 }
 
@@ -211,7 +244,31 @@ async function registerStudent(event){
   studentHome();
  }catch(e){alert(e.message)}
 }
+async function registerSchool(event){
+ event.preventDefault();
 
+ const form=new FormData(event.target);
+
+ try{
+  const data=await api("/api/schools/register",{
+   method:"POST",
+   body:JSON.stringify({
+    schoolName:form.get("schoolName"),
+    username:form.get("username"),
+    password:form.get("password")
+   })
+  });
+
+  shell(`<section class="panel auth">
+   <h1>Registration submitted</h1>
+   <p>${esc(data.message || "Your school registration has been received.")}</p>
+   <p class="muted">You can sign in after the Main Administrator approves your school.</p>
+   <button onclick="init()">Return to sign in</button>
+  </section>`);
+ }catch(e){
+  alert(e.message);
+ }
+}
 async function logout(){
  try{
   await api("/api/logout",{method:"POST"});
