@@ -17,6 +17,7 @@ fs.mkdirSync(DATA_DIR, { recursive: true });
 
 const blankDB = () => ({
   users: [],
+  schools: [],
   questions: [],
   exams: [],
   certificates: [],
