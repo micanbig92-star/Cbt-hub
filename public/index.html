@@ -314,7 +314,32 @@ function dashboard(){
 
 async function loadTab(){
  const el=document.getElementById("content");
- if(!el)reture
+ if(!el)return;
+try{
+  if(tab==="overview"){
+   const [users,questions,exams,results]=await Promise.all([
+    me.role==="admin"||me.role==="school_admin"
+      ?(me.role==="admin"
+        ?api("/api/users")
+        :api("/api/school-admin/users"))
+      :Promise.resolve([]),
+    api("/api/questions"),
+    api("/api/exams"),
+    api("/api/results")
+   ]);
+
+   el.innerHTML=`<div class="grid">
+    <div class="stat"><b>${users.length}</b><span>School accounts</span></div>
+    <div class="stat"><b>${questions.length}</b><span>Questions</span></div>
+    <div class="stat"><b>${exams.length}</b><span>Your exams</span></div>
+    <div class="stat"><b>${results.length}</b><span>Results</span></div>
+   </div>
+   <section class="panel">
+    <h2>Welcome, ${esc(me.username)}</h2>
+    <p class="muted">${me.role==="school_admin"?"School: "+esc(me.schoolName||"Your school"):"Choose a section above to manage CBT activities."}</p>
+   </section>`;
+  }
+
 if(tab==="schools"&&me.role==="admin")await manageSchools(el);
   if(tab==="users"){
   if(me.role==="school_admin")await schoolAdminUsers(el);
