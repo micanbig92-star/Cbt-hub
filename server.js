@@ -55,27 +55,29 @@ db.schools = Array.isArray(db.schools) ? db.schools : [];
 // Add missing school settings without replacing saved records.
 
 let dbWriteQueue = Promise.resolve();
+let dbWriteError = null;
 
 function save() {
-  // Keep the local database working for offline use.
+  // Always save locally first for offline operation.
   const temp = DB_FILE + ".tmp";
   fs.writeFileSync(temp, JSON.stringify(db, null, 2));
   fs.renameSync(temp, DB_FILE);
 
-  // Capture this exact database version for Supabase.
+  // Capture this exact database version.
   const snapshot = JSON.parse(JSON.stringify(db));
 
-  // Queue writes so they reach Supabase in order.
-  dbWriteQueue = dbWriteQueue
-    .catch(() => {})
-    .then(() =>
-      supabaseRequest(
-        "app_state?on_conflict=id",
-        "POST",
-        [{ id: "primary", payload: snapshot }],
-        { Prefer: "resolution=merge-duplicates,return=minimal" }
-      )
-    );
+  // Preserve write order and remember any failure.
+  dbWriteQueue = dbWriteQueue.then(() =>
+    supabaseRequest(
+      "app_state?on_conflict=id",
+      "POST",
+      [{ id: "primary", payload: snapshot }],
+      { Prefer: "resolution=merge-duplicates,return=minimal" }
+    )
+  ).catch(error => {
+    dbWriteError = error;
+    throw error;
+  });
 
   return dbWriteQueue;
 }
