@@ -1205,7 +1205,7 @@ async function exams(el){
   </p>
   <p>Exam code: <b>${esc(e.code)}</b></p>
   <p>Expires: ${new Date(e.expiresAt).toLocaleString()}</p>
-  ${me.role==="admin"?`
+  ${["admin","school_admin"].includes(me.role)?`
    <div class="row">
     <button onclick="controlExam('${e.id}','start')">Start</button>
     <button class="secondary" onclick="controlExam('${e.id}','pause')">Pause</button>
