@@ -5,6 +5,7 @@ const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 const os = require("os");
+const { checkSupabaseConnection } = require("./supabase-live");
 const app = express();
 app.set("trust proxy", 1);
 
@@ -104,6 +105,19 @@ function requireAdmin(req, res, next) {
   }
   next();
 }
+
+app.get("/api/supabase/status", requireAdmin, async (req, res) => {
+  try {
+    const result = await checkSupabaseConnection();
+    res.status(result.connected ? 200 : 503).json(result);
+  } catch {
+    res.status(503).json({
+      configured: false,
+      connected: false,
+      reason: "connection_check_failed"
+    });
+  }
+});
 
 function requireStaff(req, res, next) {
   const user = currentUser(req);
