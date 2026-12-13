@@ -136,10 +136,7 @@ function requireStaff(req, res, next) {
     return res.status(401).json({ error: "Please sign in." });
   }
 
-  if (
-    !["admin", "school_admin", "teacher"].includes(user.role) ||
-    user.approved === false
-  ) {
+  if (!["admin", "teacher"].includes(user.role) || user.approved === false) {
     return res.status(403).json({ error: "Approved staff access required." });
   }
 
@@ -155,7 +152,6 @@ function requireQuestionPermission(req, res, next) {
 
   if (
     user.role === "admin" ||
-    user.role === "school_admin" ||
     (user.role === "teacher" &&
       user.approved !== false &&
       user.canManageQuestions === true)
