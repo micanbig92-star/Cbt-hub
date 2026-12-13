@@ -484,7 +484,123 @@ app.put("/api/school-settings", requireAdmin, (req, res) => {
     res.status(500).json({ error: "Could not save school settings." });
   }
 });
+// SCHOOL ADMINISTRATOR - MANAGE ONLY THEIR OWN SCHOOL ACCOUNTS
 
+app.get("/api/school-admin/users", requireSchoolAdmin, (req, res) => {
+  const schoolId = currentUser(req).schoolId;
+
+  const users = db.users.filter(user =>
+    user.schoolId === schoolId &&
+    ["student", "teacher"].includes(user.role)
+  );
+
+  res.json(users.map(safeUser));
+});
+
+app.post("/api/school-admin/users", requireSchoolAdmin, async (req, res) => {
+  const admin = currentUser(req);
+  const username = String(req.body.username || "").trim();
+  const password = String(req.body.password || "");
+  const role = String(req.body.role || "");
+  const className = String(req.body.className || "").trim();
+
+  if (
+    username.length < 3 ||
+    password.length < 8 ||
+    !["student", "teacher"].includes(role)
+  ) {
+    return res.status(400).json({
+      error: "Enter a valid username, password and account role."
+    });
+  }
+
+  if (db.users.some(user =>
+    user.username.toLowerCase() === username.toLowerCase()
+  )) {
+    return res.status(409).json({
+      error: "That username is already taken."
+    });
+  }
+
+  const school = (db.schools || []).find(s =>
+    s.id === admin.schoolId &&
+    s.approvalStatus === "approved"
+  );
+
+  if (!school) {
+    return res.status(403).json({
+      error: "Your school is not approved."
+    });
+  }
+
+  const user = {
+    id: makeId("u"),
+    username,
+    passwordHash: await bcrypt.hash(password, 12),
+    role,
+    schoolId: school.id,
+    schoolName: school.name,
+    approved: true,
+    canManageQuestions: false,
+    className
+  };
+
+  db.users.push(user);
+  save();
+
+  res.status(201).json({ user: safeUser(user) });
+});
+
+app.patch("/api/school-admin/users/:id", requireSchoolAdmin, (req, res) => {
+  const admin = currentUser(req);
+
+  const user = db.users.find(u =>
+    u.id === req.params.id &&
+    u.schoolId === admin.schoolId &&
+    ["student", "teacher"].includes(u.role)
+  );
+
+  if (!user) {
+    return res.status(404).json({ error: "School account not found." });
+  }
+
+  if (typeof req.body.approved === "boolean") {
+    user.approved = req.body.approved;
+  }
+
+  if (typeof req.body.className === "string") {
+    user.className = req.body.className.trim();
+  }
+
+  if (
+    user.role === "teacher" &&
+    typeof req.body.canManageQuestions === "boolean"
+  ) {
+    user.canManageQuestions = req.body.canManageQuestions;
+  }
+
+  save();
+  res.json({ user: safeUser(user) });
+});
+
+app.delete("/api/school-admin/users/:id", requireSchoolAdmin, (req, res) => {
+  const admin = currentUser(req);
+
+  const user = db.users.find(u =>
+    u.id === req.params.id &&
+    u.schoolId === admin.schoolId &&
+    ["student", "teacher"].includes(u.role)
+  );
+
+  if (!user) {
+    return res.status(404).json({ error: "School account not found." });
+  }
+
+  db.users = db.users.filter(u => u.id !== user.id);
+  save();
+
+  res.json({ ok: true });
+});
 app.get("/api/users", requireAdmin, (req, res) => {
   res.json(db.users.map(safeUser));
 });
