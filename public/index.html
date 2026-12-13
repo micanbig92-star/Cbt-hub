@@ -281,18 +281,26 @@ async function logout(){
 }
 
 function dashboard(){
- if(!me||!["admin","teacher"].includes(me.role)){
+ if(!me||!["admin","school_admin","teacher"].includes(me.role)){
   return studentHome();
  }
 
  const tabs=me.role==="admin"
   ?["overview","users","schools","questions","exams","timetable","certificates","results","school-settings"]
-  :["overview","questions","exams","results"];
+  :me.role==="school_admin"
+   ?["overview","users","questions","exams","results"]
+   :["overview","questions","exams","results"];
 
  if(!tabs.includes(tab))tab="overview";
 
- shell(`<h1>${me.role==="admin"?"Main Administrator dashboard":"Teacher dashboard"}</h1>
- <p class="muted">Manage examination activities.</p>
+ const heading=me.role==="admin"
+  ?"Main Administrator dashboard"
+  :me.role==="school_admin"
+   ?"School Administrator dashboard"
+   :"Teacher dashboard";
+
+ shell(`<h1>${heading}</h1>
+ <p class="muted">${me.role==="school_admin"?"Manage your school's students, teachers and examinations.":"Manage examination activities."}</p>
  <nav class="tabs">
  ${tabs.map(t=>`
   <button class="${tab===t?"active":""}" onclick="tab='${t}';dashboard()">
@@ -306,30 +314,12 @@ function dashboard(){
 
 async function loadTab(){
  const el=document.getElementById("content");
- if(!el)return;
-
- try{
-  if(tab==="overview"){
-   const [users,questions,exams,results]=await Promise.all([
-    me.role==="admin"?api("/api/users"):Promise.resolve([]),
-    api("/api/questions"),
-    api("/api/exams"),
-    api("/api/results")
-   ]);
-
-   el.innerHTML=`<div class="grid">
-    <div class="stat"><b>${me.role==="admin"?users.length:"—"}</b><span>Accounts</span></div>
-    <div class="stat"><b>${questions.length}</b><span>Questions</span></div>
-    <div class="stat"><b>${exams.length}</b><span>Your exams</span></div>
-    <div class="stat"><b>${results.length}</b><span>Results</span></div>
-   </div>
-   <section class="panel">
-    <h2>Welcome, ${esc(me.username)}</h2>
-    <p class="muted">Choose a section above to manage CBT activities.</p>
-   </section>`;
-  }
-
-  if(tab==="users")await users(el);
+ if(!el)reture
+if(tab==="schools"&&me.role==="admin")await manageSchools(el);
+  if(tab==="users"){
+  if(me.role==="school_admin")await schoolAdminUsers(el);
+  else if(me.role==="admin")await users(el);
+}
   if(tab==="questions")await questions(el);
   if(tab==="exams")await exams(el);
   if(tab==="timetable"&&me.role==="admin")await timetable(el);
@@ -343,7 +333,202 @@ async function loadTab(){
 }
 
 // ADMIN USER MANAGEMENT
+async function manageSchools(el){
+ if(me.role!=="admin")return;
 
+ const schools=await api("/api/schools");
+
+ el.innerHTML=`
+ <section class="panel">
+  <h2>Registered Schools</h2>
+  <p class="muted">Review and manage school administrator registrations.</p>
+
+  <div class="grid">
+   <div class="stat">
+    <b>${schools.length}</b>
+    <span>Total registered schools</span>
+   </div>
+   <div class="stat">
+    <b>${schools.filter(s=>s.approvalStatus==="pending").length}</b>
+    <span>Pending approval</span>
+   </div>
+   <div class="stat">
+    <b>${schools.filter(s=>s.approvalStatus==="approved").length}</b>
+    <span>Approved schools</span>
+   </div>
+  </div>
+ </section>
+
+ ${schools.length?schools.map(s=>`
+  <section class="panel">
+   <h3>${esc(s.name)}</h3>
+   <p>Administrator username: <b>${esc(s.adminUsername)}</b></p>
+   <p>Registration date: ${esc(s.createdAt?new Date(s.createdAt).toLocaleString():"Not available")}</p>
+   <p>Status: <span class="pill">${esc(s.approvalStatus)}</span></p>
+
+   <div class="row">
+    ${s.approvalStatus!=="approved"?`
+     <button onclick="updateSchoolApproval('${esc(s.id)}','approved')">
+      Approve school
+     </button>`:""}
+    ${s.approvalStatus!=="rejected"?`
+     <button class="danger" onclick="updateSchoolApproval('${esc(s.id)}','rejected')">
+      Reject school
+     </button>`:""}
+    ${s.approvalStatus!=="pending"?`
+     <button class="secondary" onclick="updateSchoolApproval('${esc(s.id)}','pending')">
+      Set pending
+     </button>`:""}
+   </div>
+  </section>
+ `).join(""):`<section class="panel"><p class="muted">No schools have registered yet.</p></section>`}
+
+ <button class="secondary" onclick="manageSchools(document.getElementById('content'))">
+  Refresh registrations
+ </button>`;
+}
+
+async function updateSchoolApproval(id,status){
+ const action=status==="approved"?"approve":status==="rejected"?"reject":"return to pending";
+
+ if(!confirm("Are you sure you want to "+action+" this school?"))return;
+
+ try{
+  await api("/api/schools/"+encodeURIComponent(id)+"/approval",{
+   method:"PATCH",
+   body:JSON.stringify({status})
+  });
+
+  await manageSchools(document.getElementById("content"));
+ }catch(e){
+  alert(e.message);
+ }
+}
+// SCHOOL ADMINISTRATOR ACCOUNT MANAGEMENT
+
+async function schoolAdminUsers(el){
+ if(me.role!=="school_admin")return;
+
+ const list=await api("/api/school-admin/users");
+ const students=list.filter(u=>u.role==="student");
+ const teachers=list.filter(u=>u.role==="teacher");
+
+ const studentHtml=students.map(u=>`
+  <div class="item">
+   <b>${esc(u.username)}</b>
+   <p>Class: ${esc(u.className||"Not assigned")}</p>
+   <span class="pill">${u.approved?"Approved":"Pending"}</span>
+   <div class="row">
+    <button class="secondary" onclick="schoolChangeUser('${u.id}',{approved:${!u.approved}})">
+     ${u.approved?"Suspend account":"Approve account"}
+    </button>
+    <button class="danger" onclick="schoolDeleteUser('${u.id}','${esc(u.username)}')">Delete</button>
+   </div>
+  </div>
+ `).join("")||"<p>No students registered.</p>";
+
+ const teacherHtml=teachers.map(u=>`
+  <div class="item">
+   <b>${esc(u.username)}</b>
+   <span class="pill">${u.approved?"Approved":"Pending"}</span>
+   <p>Question management: ${u.canManageQuestions?"Allowed":"Not allowed"}</p>
+   <div class="row">
+    <button class="secondary" onclick="schoolChangeUser('${u.id}',{approved:${!u.approved}})">
+     ${u.approved?"Suspend teacher":"Approve teacher"}
+    </button>
+    <button class="secondary" onclick="schoolChangeUser('${u.id}',{canManageQuestions:${!u.canManageQuestions}})">
+     ${u.canManageQuestions?"Remove question access":"Allow question access"}
+    </button>
+    <button class="danger" onclick="schoolDeleteUser('${u.id}','${esc(u.username)}')">Delete</button>
+   </div>
+  </div>
+ `).join("")||"<p>No teachers registered.</p>";
+
+ el.innerHTML=`
+ <section class="panel">
+  <h2>School Accounts</h2>
+  <p class="muted">Create and manage accounts belonging to your school only.</p>
+  <div class="grid">
+   <div class="stat"><b>${students.length}</b><span>Students</span></div>
+   <div class="stat"><b>${teachers.length}</b><span>Teachers</span></div>
+  </div>
+ </section>
+
+ <section class="panel">
+  <h2>Create Student or Teacher</h2>
+  <form onsubmit="schoolCreateUser(event)">
+   <label>Username</label>
+   <input name="username" required minlength="3">
+
+   <label>Password (at least 8 characters)</label>
+   <input name="password" type="password" required minlength="8">
+
+   <label>Account type</label>
+   <select name="role" required>
+    <option value="student">Student</option>
+    <option value="teacher">Teacher</option>
+   </select>
+
+   <label>Class</label>
+   <input name="className" placeholder="Example: SS2">
+
+   <button style="margin-top:14px">Create account</button>
+  </form>
+ </section>
+
+ <section class="panel">
+  <h2>Students</h2>
+  ${studentHtml}
+ </section>
+
+ <section class="panel">
+  <h2>Teachers</h2>
+  ${teacherHtml}
+ </section>`;
+}
+
+async function schoolCreateUser(event){
+ event.preventDefault();
+
+ try{
+  await api("/api/school-admin/users",{
+   method:"POST",
+   body:JSON.stringify(Object.fromEntries(new FormData(event.target)))
+  });
+
+  alert("School account created successfully.");
+  await schoolAdminUsers(document.getElementById("content"));
+ }catch(e){
+  alert(e.message);
+ }
+}
+
+async function schoolChangeUser(id,body){
+ try{
+  await api("/api/school-admin/users/"+encodeURIComponent(id),{
+   method:"PATCH",
+   body:JSON.stringify(body)
+  });
+
+  await schoolAdminUsers(document.getElementById("content"));
+ }catch(e){
+  alert(e.message);
+ }
+}
+
+async function schoolDeleteUser(id,username){
+ if(!confirm("Delete "+username+" from your school?"))return;
+
+ try{
+  await api("/api/school-admin/users/"+encodeURIComponent(id),{
+   method:"DELETE"
+  });
+
+  await schoolAdminUsers(document.getElementById("content"));
+ }catch(e){
+  alert(e.message);
+ }
+}
 async function schoolSettings(el){
  if(me.role!=="admin")return;
 
