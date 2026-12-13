@@ -753,41 +753,65 @@ app.get("/api/student/certificates", requireLogin, (req, res) => {
   res.json((db.certificates || []).filter(c => c.studentId === user.id));
 });
 
-// Questions
+// QUESTIONS - SCHOOL DATA ISOLATION
+
 app.get("/api/questions", requireStaff, (req, res) => {
   const user = currentUser(req);
-  const questions = db.questions.filter(q =>
-    user.role === "admin" ||
-    user.canManageQuestions ||
-    q.owner === user.id
-  );
+
+  const questions = db.questions.filter(q => {
+    if (user.role === "admin") return true;
+
+    if (user.role === "school_admin") {
+      return q.schoolId === user.schoolId;
+    }
+
+    if (user.schoolId) {
+      return (
+        q.schoolId === user.schoolId &&
+        (user.canManageQuestions || q.owner === user.id)
+      );
+    }
+
+    return user.canManageQuestions || q.owner === user.id;
+  });
 
   res.json(questions.map(q => ({
     ...q,
-    answer: user.role === "admin" || user.canManageQuestions
-      ? q.answer
-      : undefined
+    answer:
+      user.role === "admin" ||
+      user.role === "school_admin" ||
+      user.canManageQuestions
+        ? q.answer
+        : undefined
   })));
 });
 
 app.post("/api/questions", requireQuestionPermission, (req, res) => {
+  const user = currentUser(req);
   const text = String(req.body.text || "").trim();
   const options = req.body.options;
   const answer = Number(req.body.answer);
   const image = String(req.body.image || "");
 
-  if (!text || !Array.isArray(options) || options.length !== 4 ||
-      options.some(option => !String(option).trim()) ||
-      ![0, 1, 2, 3].includes(answer)) {
+  if (
+    !text ||
+    !Array.isArray(options) ||
+    options.length !== 4 ||
+    options.some(option => !String(option).trim()) ||
+    ![0, 1, 2, 3].includes(answer)
+  ) {
     return res.status(400).json({
       error: "A question, four options and a correct answer are required."
     });
   }
 
-  if (image && (
-    !image.startsWith("data:image/png;base64,") ||
-    image.length > 1800000
-  )) {
+  if (
+    image &&
+    (
+      !image.startsWith("data:image/png;base64,") ||
+      image.length > 1800000
+    )
+  ) {
     return res.status(400).json({
       error: "The drawing must be a PNG image smaller than the allowed limit."
     });
@@ -802,7 +826,8 @@ app.post("/api/questions", requireQuestionPermission, (req, res) => {
     className: String(req.body.className || "").trim(),
     topic: String(req.body.topic || "").trim(),
     image,
-    owner: currentUser(req).id
+    owner: user.id,
+    schoolId: user.role === "admin" ? null : (user.schoolId || null)
   };
 
   db.questions.push(question);
@@ -812,17 +837,40 @@ app.post("/api/questions", requireQuestionPermission, (req, res) => {
     question: { ...question, answer: undefined }
   });
 });
-// Edit an existing question
+
 app.patch("/api/questions/:id", requireQuestionPermission, (req, res) => {
+  const user = currentUser(req);
   const question = db.questions.find(q => q.id === req.params.id);
 
   if (!question) {
     return res.status(404).json({ error: "Question not found." });
   }
 
-  const user = currentUser(req);
+  if (user.role === "school_admin" && question.schoolId !== user.schoolId) {
+    return res.status(404).json({ error: "Question not found." });
+  }
 
-  if (user.role !== "admin" && question.owner !== user.id) {
+  if (
+    user.role === "teacher" &&
+    (
+      (user.schoolId && question.schoolId !== user.schoolId) ||
+      question.owner !== user.id
+    )
+  ) {
+    return res.status(403).json({
+      error: "You can only edit your own questions."
+    });
+  }
+
+  if (
+    user.role !== "admin" &&
+    user.role !== "school_admin" &&
+    user.role !== "teacher"
+  ) {
+    return res.status(403).json({ error: "Access denied." });
+  }
+
+  if (user.role === "teacher" && question.owner !== user.id) {
     return res.status(403).json({
       error: "You can only edit your own questions."
     });
@@ -847,7 +895,10 @@ app.patch("/api/questions/:id", requireQuestionPermission, (req, res) => {
 
   if (
     image &&
-    (!image.startsWith("data:image/png;base64,") || image.length > 1800000)
+    (
+      !image.startsWith("data:image/png;base64,") ||
+      image.length > 1800000
+    )
   ) {
     return res.status(400).json({
       error: "The drawing must be a PNG image within the allowed limit."
@@ -863,16 +914,41 @@ app.patch("/api/questions/:id", requireQuestionPermission, (req, res) => {
   question.topic = String(req.body.topic || "").trim();
 
   save();
-
   res.json({ ok: true, question });
 });
-app.delete("/api/questions/:id", requireQuestionPermission, (req, res) => {
-  const question = db.questions.find(q => q.id === req.params.id);
-  if (!question) return res.status(404).json({ error: "Question not found." });
 
+app.delete("/api/questions/:id", requireQuestionPermission, (req, res) => {
   const user = currentUser(req);
-  if (user.role !== "admin" && question.owner !== user.id) {
-    return res.status(403).json({ error: "You can only delete your own questions." });
+  const question = db.questions.find(q => q.id === req.params.id);
+
+  if (!question) {
+    return res.status(404).json({ error: "Question not found." });
+  }
+
+  if (user.role === "school_admin" && question.schoolId !== user.schoolId) {
+    return res.status(404).json({ error: "Question not found." });
+  }
+
+  if (
+    user.role === "teacher" &&
+    (
+      (user.schoolId && question.schoolId !== user.schoolId) ||
+      question.owner !== user.id
+    )
+  ) {
+    return res.status(403).json({
+      error: "You can only delete your own questions."
+    });
+  }
+
+  if (!["admin", "school_admin", "teacher"].includes(user.role)) {
+    return res.status(403).json({ error: "Access denied." });
+  }
+
+  if (user.role === "teacher" && question.owner !== user.id) {
+    return res.status(403).json({
+      error: "You can only delete your own questions."
+    });
   }
 
   db.questions = db.questions.filter(q => q.id !== question.id);
