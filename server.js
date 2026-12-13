@@ -251,7 +251,65 @@ app.post("/api/setup", async (req, res) => {
     res.json({ user: safeUser(user) });
   });
 });
+// PUBLIC SCHOOL REGISTRATION - MAIN ADMIN APPROVAL REQUIRED
+app.post("/api/schools/register", async (req, res) => {
+  const schoolName = String(req.body.schoolName || "").trim();
+  const username = String(req.body.username || "").trim();
+  const password = String(req.body.password || "");
 
+  if (
+    schoolName.length < 3 ||
+    schoolName.length > 100 ||
+    username.length < 3 ||
+    password.length < 8
+  ) {
+    return res.status(400).json({
+      error: "Enter a valid school name, username and password of at least 8 characters."
+    });
+  }
+
+  if (db.users.some(u => u.username.toLowerCase() === username.toLowerCase())) {
+    return res.status(409).json({ error: "That username is already taken." });
+  }
+
+  const schoolId = makeId("school");
+
+  const school = {
+    id: schoolId,
+    name: schoolName,
+    adminUsername: username,
+    approvalStatus: "pending",
+    createdAt: new Date().toISOString()
+  };
+
+  const user = {
+    id: makeId("u"),
+    username,
+    passwordHash: await bcrypt.hash(password, 12),
+    role: "school_admin",
+    schoolId,
+    schoolName,
+    approved: false,
+    canManageQuestions: false,
+    className: ""
+  };
+
+  db.schools.push(school);
+  db.users.push(user);
+
+  try {
+    save();
+    res.status(201).json({
+      ok: true,
+      message: "School registration received. Await Main Administrator approval."
+    });
+  } catch (error) {
+    db.schools = db.schools.filter(s => s.id !== schoolId);
+    db.users = db.users.filter(u => u.id !== user.id);
+    console.error("School registration failed:", error);
+    res.status(500).json({ error: "Could not save school registration." });
+  }
+});
 // Public student registration. The role is assigned by the server,
 // never accepted from the browser.
 app.post("/api/student/register", async (req, res) => {
