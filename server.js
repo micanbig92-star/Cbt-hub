@@ -157,9 +157,12 @@ function requireQuestionPermission(req, res, next) {
 
   if (
     user.role === "admin" ||
-    (user.role === "teacher" &&
+    user.role === "school_admin" ||
+    (
+      user.role === "teacher" &&
       user.approved !== false &&
-      user.canManageQuestions === true)
+      user.canManageQuestions === true
+    )
   ) {
     return next();
   }
