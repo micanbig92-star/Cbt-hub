@@ -56,6 +56,7 @@ db.schools = Array.isArray(db.schools) ? db.schools : [];
 
 let dbWriteQueue = Promise.resolve();
 let dbWriteError = null;
+let dbWriteVersion = 0;
 
 function save() {
   // Always save locally first for offline operation.
@@ -65,22 +66,33 @@ function save() {
 
   // Capture this exact database version.
   const snapshot = JSON.parse(JSON.stringify(db));
+  dbWriteVersion++;
 
-  // Preserve write order and remember any failure.
-  dbWriteQueue = dbWriteQueue.then(() =>
-    supabaseRequest(
-      "app_state?on_conflict=id",
-      "POST",
-      [{ id: "primary", payload: snapshot }],
-      { Prefer: "resolution=merge-duplicates,return=minimal" }
-    )
-  ).catch(error => {
-    dbWriteError = error;
-    throw error;
-  });
+  // Recover from an earlier failure before trying the next save.
+  const write = dbWriteQueue
+    .catch(() => {})
+    .then(() =>
+      supabaseRequest(
+        "app_state?on_conflict=id",
+        "POST",
+        [{ id: "primary", payload: snapshot }],
+        { Prefer: "resolution=merge-duplicates,return=minimal" }
+      )
+    );
+
+  dbWriteQueue = write.then(
+    () => {
+      dbWriteError = null;
+    },
+    error => {
+      dbWriteError = error;
+      throw error;
+    }
+  );
 
   return dbWriteQueue;
 }
+    
 
 // Shuffle questions randomly using Fisher-Yates.
 function shuffleArray(items) {
