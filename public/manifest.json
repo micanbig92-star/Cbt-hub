@@ -1,0 +1,21 @@
+
+{
+  "id": "/",
+  "name": "MICAN CBT HUB",
+  "short_name": "MICAN CBT",
+  "description": "MICAN CBT HUB School Examination Portal",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#f3f6fb",
+  "theme_color": "#102b55",
+  "icons": [
+    {
+      "src": "/mican-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
