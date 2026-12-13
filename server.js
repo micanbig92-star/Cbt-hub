@@ -5,7 +5,7 @@ const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 const os = require("os");
-const { checkSupabaseConnection } = require("./supabase-live");
+const { checkSupabaseConnection, supabaseRequest } = require("./supabase-live");
 const app = express();
 app.set("trust proxy", 1);
 
