@@ -1,3 +1,4 @@
+
 "use strict";
 
 function config() {
@@ -7,18 +8,21 @@ function config() {
   return { url, key };
 }
 
-async function supabaseRequest(resource, method = "GET", body) {
+async function supabaseRequest(resource, method = "GET", body, extraHeaders = {}) {
   const { url, key } = config();
+
+  const headers = {
+    apikey: key,
+    Authorization: `Bearer ${key}`,
+    "Content-Type": "application/json",
+    Accept: "application/json",
+    Prefer: "return=representation",
+    ...(extraHeaders || {})
+  };
 
   const response = await fetch(`${url}/rest/v1/${resource}`, {
     method,
-    headers: {
-      apikey: key,
-      Authorization: `Bearer ${key}`,
-      "Content-Type": "application/json",
-      Accept: "application/json",
-      Prefer: "return=representation"
-    },
+    headers,
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     signal: AbortSignal.timeout(12000)
   });
