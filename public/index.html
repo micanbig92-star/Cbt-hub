@@ -286,12 +286,12 @@ function dashboard(){
  }
 
  const tabs=me.role==="admin"
-  ?["overview","users","questions","exams","timetable","certificates","results","school-settings"]
+  ?["overview","users","schools","questions","exams","timetable","certificates","results","school-settings"]
   :["overview","questions","exams","results"];
 
  if(!tabs.includes(tab))tab="overview";
 
- shell(`<h1>${me.role==="admin"?"Admin dashboard":"Teacher dashboard"}</h1>
+ shell(`<h1>${me.role==="admin"?"Main Administrator dashboard":"Teacher dashboard"}</h1>
  <p class="muted">Manage examination activities.</p>
  <nav class="tabs">
  ${tabs.map(t=>`
