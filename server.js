@@ -53,21 +53,33 @@ try {
 // Add missing schools list without replacing saved records.
 db.schools = Array.isArray(db.schools) ? db.schools : [];
 // Add missing school settings without replacing saved records.
-db.settings = {
-  ...blankDB().settings,
-  ...(db.settings || {})
-};
+
+let dbWriteQueue = Promise.resolve();
 
 function save() {
+  // Keep the local database working for offline use.
   const temp = DB_FILE + ".tmp";
   fs.writeFileSync(temp, JSON.stringify(db, null, 2));
   fs.renameSync(temp, DB_FILE);
+
+  // Capture this exact database version for Supabase.
+  const snapshot = JSON.parse(JSON.stringify(db));
+
+  // Queue writes so they reach Supabase in order.
+  dbWriteQueue = dbWriteQueue
+    .catch(() => {})
+    .then(() =>
+      supabaseRequest(
+        "app_state?on_conflict=id",
+        "POST",
+        [{ id: "primary", payload: snapshot }],
+        { Prefer: "resolution=merge-duplicates,return=minimal" }
+      )
+    );
+
+  return dbWriteQueue;
 }
 
-function makeId(prefix) {
-  return prefix + "_" + Date.now().toString(36) +
-    Math.random().toString(36).slice(2, 8);
-}
 // Shuffle questions randomly using Fisher-Yates.
 function shuffleArray(items) {
   const shuffled = [...items];
