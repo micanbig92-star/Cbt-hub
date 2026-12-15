@@ -1692,11 +1692,7 @@ async function startExam(event) {
       body: JSON.stringify({ code })
     });
 
-    if (info.subjects.length >= 4) {
-      showSubjectPicker(code, info);
-    } else {
-      await beginStudentExam(code, []);
-    }
+    showSubjectPicker(code, info);
 
   } catch (e) {
     alert(e.message);
@@ -1710,8 +1706,8 @@ function showSubjectPicker(code, info) {
     <p><b>${esc(info.title)}</b></p>
 
     <p class="muted">
-      Select at least four subjects.
-      The ${info.duration}-minute timer covers all four subjects together.
+      Select at least one subjects.
+      The ${info.duration}-minute timer covers all subjects together.
     </p>
 
     <form onsubmit="beginSelectedSubjects(event, '${code}')">
@@ -1741,10 +1737,10 @@ async function beginSelectedSubjects(event, code) {
 
   const subjects = new FormData(event.target).getAll("subjects");
 
-  if (subjects.length < 4) {
-    alert("Please select at least four subjects.");
-    return;
-  }
+  if (subjects.length < 1) {
+  alert("Please select at least one subject.");
+  return;
+}
 
   await beginStudentExam(code, subjects);
 }
