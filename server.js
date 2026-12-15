@@ -1450,35 +1450,15 @@ app.post("/api/student/start", requireLogin, (req, res) => {
     return res.status(403).json({ error: "The exam has not started." });
   }
 
-  const availableSubjects = [...new Set(
-    exam.questionIds
-      .map(id => db.questions.find(q => q.id === id))
-      .filter(Boolean)
-      .map(q => String(q.subject || "General").trim() || "General")
-  )];
+const availableSubjects = [...new Set(
+  exam.questionIds
+    .map(id => db.questions.find(q => q.id === id))
+    .filter(Boolean)
+    .map(q => String(q.subject || "General").trim() || "General")
+)];
 
-  // Students take every subject included by the teacher in this exam.
+// Students take every subject included by the teacher.
 const selectedSubjects = availableSubjects;
-  }
-
-  if (
-    requestedSubjects.length < 4 ||
-    requestedSubjects.some(subject =>
-      !availableSubjects.some(
-        available => available.toLowerCase() === subject.toLowerCase()
-      )
-    )
-  ) {
-    return res.status(400).json({
-      error: "Choose at least four available subjects."
-    });
-  }
-
-  selectedSubjects = availableSubjects.filter(subject =>
-    requestedSubjects.some(
-      chosen => chosen.toLowerCase() === subject.toLowerCase()
-    )
-  );
 
   let attempt = db.attempts.find(
     a => a.examId === exam.id && a.studentId === user.id
