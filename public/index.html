@@ -1186,8 +1186,13 @@ async function exams(el){
   <p>Select the questions you want from each subject bank.</p>
   <div class="item">
    ${Object.keys(groupedQuestions).sort().map(subject=>`
-    <details class="item">
+        <details class="item">
      <summary><b>${esc(subject)}</b> (${groupedQuestions[subject].length} questions)</summary>
+     <button type="button" class="secondary"
+      style="margin:8px 0;padding:6px 12px;font-size:13px"
+      onclick="this.parentElement.querySelectorAll('input[name=questionIds]').forEach(q=>q.checked=true)">
+      Select All
+     </button>
      ${groupedQuestions[subject].map(q=>`
       <label class="option">
        <input type="checkbox" name="questionIds" value="${q.id}">
