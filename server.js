@@ -1457,16 +1457,8 @@ app.post("/api/student/start", requireLogin, (req, res) => {
       .map(q => String(q.subject || "General").trim() || "General")
   )];
 
-  const requestedSubjects = Array.isArray(req.body.subjects)
-    ? [...new Set(req.body.subjects.map(s => String(s).trim()).filter(Boolean))]
-    : [];
-
-  let selectedSubjects;
-
-  if (availableSubjects.length < 4) {
-    return res.status(400).json({
-      error: "This exam must have at least four available subjects."
-    });
+  // Students take every subject included by the teacher in this exam.
+const selectedSubjects = availableSubjects;
   }
 
   if (
