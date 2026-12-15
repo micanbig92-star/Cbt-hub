@@ -1314,7 +1314,7 @@ app.get("/api/exams/:id/monitor", requireStaff, (req, res) => {
       username: u.username
     }));
 
-  const attempts = db.examAttempts.filter(a => a.examId === exam.id);
+  const attempts = db.attempts.filter(a => a.examId === exam.id);
 
   res.json({
     exam: {
@@ -1325,7 +1325,7 @@ app.get("/api/exams/:id/monitor", requireStaff, (req, res) => {
     },
     students,
     attempts,
-    alerts: db.malpracticeAlerts.filter(a => a.examId === exam.id)
+    alerts: Array.isArray(exam.alerts) ? exam.alerts : []
   });
 });
 
