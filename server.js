@@ -1450,15 +1450,34 @@ app.post("/api/student/start", requireLogin, (req, res) => {
     return res.status(403).json({ error: "The exam has not started." });
   }
 
-const availableSubjects = [...new Set(
-  exam.questionIds
-    .map(id => db.questions.find(q => q.id === id))
-    .filter(Boolean)
-    .map(q => String(q.subject || "General").trim() || "General")
-)];
+  const availableSubjects = [...new Set(
+    exam.questionIds
+      .map(id => db.questions.find(q => q.id === id))
+      .filter(Boolean)
+      .map(q => String(q.subject || "General").trim() || "General")
+  )];
 
-// Students take every subject included by the teacher.
-const selectedSubjects = availableSubjects;
+  const requestedSubjects = Array.isArray(req.body.subjects)
+    ? [...new Set(req.body.subjects.map(s => String(s).trim()).filter(Boolean))]
+    : [];
+
+  if (requestedSubjects.length < 1) {
+    return res.status(400).json({
+      error: "Please select at least one subject."
+    });
+  }
+
+  const selectedSubjects = availableSubjects.filter(subject =>
+    requestedSubjects.some(
+      chosen => chosen.toLowerCase() === subject.toLowerCase()
+    )
+  );
+
+  if (selectedSubjects.length !== requestedSubjects.length) {
+    return res.status(400).json({
+      error: "One or more selected subjects are not available."
+    });
+  }
 
   let attempt = db.attempts.find(
     a => a.examId === exam.id && a.studentId === user.id
